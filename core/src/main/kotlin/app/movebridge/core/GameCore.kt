@@ -19,12 +19,12 @@ data class Page(
     val missing: List<String> = emptyList(),
 )
 
-enum class Phase { OFFLINE, NO_PAGE, NO_GAME, PAGE_CHANGED, NO_POSITION, PAUSED, MOVING, STUCK, SENDING, REFUSED, IN_SYNC, USER_MOVING, WRONG, OVER }
+enum class Phase { OFFLINE, NO_PAGE, NO_GAME, PAGE_CHANGED, NO_POSITION, PAUSED, MOVING, STUCK, SENDING, REFUSED, IN_SYNC, BAD_PLACE, USER_MOVING, WRONG, OVER }
 
 data class Status(val phase: Phase, val text: String)
 
 /**
- * Times in milliseconds. None of them is measured on a real board yet.
+ * Times in milliseconds. The motion times come from a real board.
  * [moveDelay] and [moveRestore] are user settings. Their defaults are those of the Chessnut Next app.
  */
 data class Timing(
@@ -44,6 +44,9 @@ data class Timing(
     val motionLimit: Long = 15_000,
     val motionLimitPerSquare: Long = 700,
     val motionTries: Int = 3,
+    /** How often the board is asked where its pieces stand, at rest and after something looked wrong. */
+    val placesEvery: Long = 3_000,
+    val placesAgain: Long = 1_000,
 ) {
     val takeBack get() = moveDelay + moveRestore
 }
@@ -65,6 +68,8 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         fun moveBoard(target: Placement)
         /** A moving board does not answer. The answer comes to [onBoard]. */
         fun askPosition()
+        /** The answer comes to [onPieces]. */
+        fun askPieces()
         fun stopBoard()
         fun lights(squares: Map<Int, Light>)
         fun play(move: Move, attempt: Int)
@@ -117,6 +122,11 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     private var motion: Motion? = null
     private var attempts = 0
     private var driveAnyway = false
+    private var piecesAskedAt = 0L
+    /** Seen in the last answer. It counts only when a later answer repeats it: a hand may carry the piece. */
+    private var suspect: PlaceProblem? = null
+    private var suspectSince = 0L
+    private var problem: PlaceProblem? = null
     private var pending: Pending? = null
     private var refused: Move? = null
     private var refusedAt = 0L
@@ -132,6 +142,8 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         board = null
         motion = null
         attempts = 0
+        suspect = null
+        problem = null
         shownLights = null
         checkView = true
         step(now)
@@ -154,6 +166,22 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             updateBoard(now)
             output.journal("board shows ${board?.toFen()}")
         }
+        step(now)
+    }
+
+    fun onPieces(pieces: List<PieceBattery>, now: Long) {
+        val want = want ?: return
+        // During a motion the board repeats the old places.
+        if (motion != null) return
+        val found = Places(pieces).problem(want, turned)
+        if (found?.piece != suspect?.piece) {
+            suspectSince = now
+        } else if (now - suspectSince >= timing.placesAgain) {
+            if (found?.piece != problem?.piece) output.journal("places: ${found?.text ?: "good again"}")
+            if (found == null && problem != null) attempts = 0
+            problem = found
+        }
+        suspect = found
         step(now)
     }
 
@@ -265,6 +293,11 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             board == null -> return show(Phase.NO_POSITION, "The board sends no position. Lift a piece and put it back.")
         }
         if (motionRunning(board, want, now)) return
+        val again = suspect != null || problem != null || attempts > 0
+        if (now - piecesAskedAt >= if (again) timing.placesAgain else timing.placesEvery) {
+            piecesAskedAt = now
+            output.askPieces()
+        }
         if (checkView && !matchScreen && standsOtherWay(board, want, now)) {
             output.journal("the board stands the other way round: turning the view, not the pieces")
             turnedByUser = !turnedByUser
@@ -317,8 +350,10 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         refused = null
         if (pending.let { it != null && now >= it.deadline }) pending = null
         light(lastMove.associateWith { Light.GREEN })
+        val problem = problem
         when {
             page.over -> show(Phase.OVER, "Game over.")
+            problem != null -> show(Phase.BAD_PLACE, problem.text)
             !page.mode.maySend -> show(Phase.IN_SYNC, "Following. Play your move on the screen.")
             candidates.isNotEmpty() -> show(Phase.IN_SYNC, "Your move.")
             else -> show(Phase.IN_SYNC, "Waiting for the other side.")
@@ -351,7 +386,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         }
         val missing = want.pieceCount - board.pieceCount
         if (missing < 0 && still < timing.takeBack && want.diff(board).all { want[it] == EMPTY }) {
-            return show(Phase.USER_MOVING, "Put the captured piece beside the board.")
+            return show(Phase.USER_MOVING, "Put the captured piece into the strip beside the squares.")
         }
         if (missing > 0 && still < timing.takeBack) return show(Phase.USER_MOVING, "Reading your move.")
         light(want.diff(board).associateWith { Light.RED })
@@ -379,9 +414,10 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         if (now - wantSince < timing.pageSettle) return show(Phase.MOVING, "The position changed.")
         // While chess.com loads a game, it first shows the start position.
         if (now - loadedAt < timing.pageLoad) return show(Phase.MOVING, "The page is loading.")
-        if (attempts >= timing.motionTries) {
+        val problem = problem
+        if (attempts >= timing.motionTries || attempts > 0 && problem != null) {
             light(want.diff(board).associateWith { Light.RED })
-            return show(Phase.STUCK, "The board is stuck. Finish by hand: ${describe(board, want)}")
+            return show(Phase.STUCK, problem?.let { "The motors do not start. ${it.text}" } ?: "The board is stuck. Finish by hand: ${describe(board, want)}")
         }
         attempts++
         driveAnyway = false
@@ -444,14 +480,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     private fun describe(board: Placement, want: Placement): String {
         val squares = board.diff(want)
-        val list = squares.take(6).joinToString { "${squareName(it)} ${want[it].let { p -> if (p == EMPTY) "empty" else name(p) }}" }
+        val list = squares.take(6).joinToString { "${squareName(it)} ${want[it].let { p -> if (p == EMPTY) "empty" else pieceName(p) }}" }
         return if (squares.size > 6) "$list and ${squares.size - 6} more" else list
-    }
-
-    private fun name(piece: Char): String {
-        val kind = when (piece.lowercaseChar()) {
-            'k' -> "king"; 'q' -> "queen"; 'r' -> "rook"; 'b' -> "bishop"; 'n' -> "knight"; else -> "pawn"
-        }
-        return (if (piece.isUpperCase()) "white " else "black ") + kind
     }
 }

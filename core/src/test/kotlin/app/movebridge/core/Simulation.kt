@@ -1,6 +1,7 @@
 package app.movebridge.core
 
 import java.util.PriorityQueue
+import kotlin.math.abs
 import kotlin.random.Random
 
 /** Virtual time. Nothing here waits for real. */
@@ -38,6 +39,8 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     var extraTime = 0L
     /** The board still reports the old position until its motors start. The real board needed about 0.1 s. */
     var startDelay = 0L
+    /** Pieces that are not on a square: number in the board's list to raw x and y. The others stand in a strip. */
+    val beside = mutableMapOf<Int, Pair<Int, Int>>()
     var targets = 0
         private set
     var opens = 0
@@ -85,7 +88,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
         data.contentEquals(MoveProtocol.ENABLE_REPORTS) -> { reports = !neverReports; report() }
         data.contentEquals(MoveProtocol.ASK_BATTERY) -> driver.onResponseData(byteArrayOf(0x41, 3, 0x0C, 0, 80), world.now)
         data.contentEquals(MoveProtocol.ASK_PIECES) -> {
-            driver.onResponseData(byteArrayOf(0x41, 0x89.toByte(), 0x0B) + ByteArray(136) { 90 }, world.now)
+            driver.onResponseData(byteArrayOf(0x41, 0x89.toByte(), 0x0B) + places().flatMapIndexed { i, (x, y) -> listOf(i, x, y, 90) }.map(Int::toByte), world.now)
         }
         data[0] == 0x42.toByte() && !data.contentEquals(MoveProtocol.STOP) -> move(MoveProtocol.decodePlacement(data, 2))
         data[0] == 0x43.toByte() -> { lights += data.hex(); Unit }
@@ -95,6 +98,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     private fun move(target: Placement) {
         targets++
         if (ignoreTargets > 0) { ignoreTargets--; return }
+        if (refuses()) return
         if (busy) problem = "a new target arrived while the pieces were moving"
         val squares = pieces.diff(target)
         busy = true
@@ -107,6 +111,25 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
             pieces = if (stuck) Placement(pieces.cells.replaceRange(squares[0], squares[0] + 1, EMPTY.toString())) else target
             report()
         }
+    }
+
+    private fun places(): List<Pair<Int, Int>> {
+        val squares = pieces.cells.indices.filter { pieces[it] != EMPTY }.toMutableList()
+        val free = ArrayDeque(listOf(254, 1).flatMap { x -> (0..10).map { x to 12 + 22 * it } })
+        return "PPPPPPPPRRNNBBQQKpppppppprrnnbbqqk".mapIndexed { index, piece ->
+            val square = squares.firstOrNull { pieces[it] == piece }
+            if (square != null) squares.remove(square)
+            if (square != null) (217 - 25.4 * (square % 8)).toInt() to (239 - 31.9 * (square / 8)).toInt()
+            else beside[index] ?: free.removeFirstOrNull() ?: (0 to 0)
+        }
+    }
+
+    /** The real board refuses every target while a piece stands on the edge or touches another one. */
+    private fun refuses(): Boolean {
+        val places = places()
+        return beside.any { (index, place) -> places[index] == place && (place.second == 0 || places.withIndex().any { (other, it) ->
+            other != index && it.first == place.first && abs(it.second - place.second) < 18
+        }) }
     }
 
     /** A person changes the pieces. */

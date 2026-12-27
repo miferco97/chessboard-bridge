@@ -29,6 +29,7 @@ class Bridge(
 ) : BoardDriver.Listener, GameCore.Output {
     val driver = BoardDriver(radio, journal, this, linkTiming)
     private val core = GameCore(this, timing)
+    private var logPiecesAt = 0L
 
     var screen = Screen()
         private set(value) {
@@ -40,7 +41,7 @@ class Bridge(
     var timing by core::timing
 
     /** Asks for the battery of each piece. The answer arrives in [Screen.pieces]. */
-    fun askPieces() = driver.send("pieces", MoveProtocol.ASK_PIECES)
+    override fun askPieces() = driver.send("pieces", MoveProtocol.ASK_PIECES, quiet = true)
 
     fun tick(now: Long) {
         driver.tick(now)
@@ -88,8 +89,12 @@ class Bridge(
                 screen = screen.copy(firmware = message.version)
             }
             is BoardMessage.PieceBatteries -> {
-                if (message.pieces != screen.pieces) journal.add("board", "pieces " + message.pieces.joinToString(" ") { "${it.name}:${it.percent ?: "?"}${if (it.onBoard) "@${it.x},${it.y}" else "-"}" })
+                if (message.pieces != screen.pieces && now >= logPiecesAt) {
+                    logPiecesAt = now + 30_000
+                    journal.add("board", "pieces " + message.pieces.joinToString(" ") { "${it.name}:${it.percent ?: "?"}${if (it.onBoard) "@${it.x},${it.y}" else "-"}" })
+                }
                 screen = screen.copy(pieces = message.pieces)
+                core.onPieces(message.pieces, now)
             }
             BoardMessage.Receipt -> Unit
             is BoardMessage.Other -> journal.add("board", "<- unknown: ${message.hex}")
@@ -111,8 +116,8 @@ class Bridge(
     override fun play(move: Move, attempt: Int) = pagePort.play(move, attempt)
 
     override fun status(status: Status) {
-        // An empty piece is a likely reason, so the log must hold the battery levels.
-        if (status.phase == Phase.STUCK) askPieces()
+        // The log must hold the batteries and the places at this moment.
+        if (status.phase == Phase.STUCK) logPiecesAt = 0
         screen = screen.copy(status = status)
     }
 

@@ -68,6 +68,54 @@ class BridgeTest {
         assertTrue(journal.none { "NOT reached" in it }, journal.takeLast(20).joinToString("\n"))
     }
 
+    /** Seen on the real board: a captured pawn on the front edge stopped all motions. */
+    @Test fun pieceOnTheEdgeIsNamedAndTheMotionTriedAgain() {
+        for ((reversed, square) in listOf(false to "a1", true to "h8")) ready(Table(23, reversed = reversed)).run {
+            board.beside[32] = 255 to 0
+            waitFor(Phase.BAD_PLACE, 8_000)
+            assertTrue("Black queen beside $square stands on the edge. Move it to the free place beside" in status.text, status.text)
+            userPlays(move("e2e4"))
+            waitFor(Phase.STUCK, 20_000)
+            assertTrue("Black queen beside $square" in status.text, status.text)
+            assertEquals(1, board.targets, "one refusal is enough")
+            board.beside[32] = 254 to 143
+            assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == view(page.placement) }, "no Retry needed: $status")
+        }
+    }
+
+    @Test fun piecesThatTouchAreNamed() = ready(Table(24)).run {
+        board.beside[15] = 1 to 110
+        board.beside[32] = 1 to 96
+        waitFor(Phase.BAD_PLACE, 8_000)
+        assertEquals("Black queen beside h4 is too close to the white queen. Move it to the free place beside h5.", status.text)
+        board.beside[32] = 1 to 60
+        waitFor(Phase.IN_SYNC, 8_000)
+        assertEquals(0, board.targets)
+    }
+
+    @Test fun missingPieceIsNamed() = ready(Table(25)).run {
+        board.beside[7] = 0 to 0
+        board.hand(without(page.placement, 48))
+        waitFor(Phase.WRONG)
+        bridge.retry(world.now)
+        waitFor(Phase.STUCK)
+        assertTrue(run(5_000) { "A white pawn is not on the board" in status.text }, status.text)
+        board.beside.remove(7)
+        waitFor(Phase.IN_SYNC, 10_000)
+        assertEquals(page.placement, board.pieces)
+    }
+
+    /** A hand that carries a captured piece past the edge is no reason for a warning. */
+    @Test fun shortVisitToTheEdgeIsIgnored() = ready(Table(26)).run {
+        repeat(5) {
+            board.beside[32] = 255 to 0
+            run(900)
+            board.beside.remove(32)
+            run(4_000)
+        }
+        assertTrue(journal.none { "BAD_PLACE" in it }, journal.takeLast(20).joinToString("\n"))
+    }
+
     @Test fun turnBoardButtonMovesThePieces() = ready(Table(17)).run {
         bridge.turnBoard(world.now)
         run(500)
@@ -297,6 +345,7 @@ class BridgeTest {
             val core = GameCore(object : GameCore.Output {
                 override fun moveBoard(target: Placement) = Unit
                 override fun askPosition() = Unit
+                override fun askPieces() = Unit
                 override fun stopBoard() = Unit
                 override fun lights(squares: Map<Int, Light>) = Unit
                 override fun play(move: Move, attempt: Int) { sent += move.toString() }

@@ -155,7 +155,7 @@ class MainActivity : Activity() {
                 when (screen.status.phase) {
                     Phase.IN_SYNC -> R.color.good
                     Phase.MOVING, Phase.SENDING, Phase.USER_MOVING -> R.color.busy
-                    Phase.STUCK, Phase.WRONG, Phase.REFUSED, Phase.PAGE_CHANGED -> R.color.bad
+                    Phase.STUCK, Phase.WRONG, Phase.REFUSED, Phase.PAGE_CHANGED, Phase.BAD_PLACE -> R.color.bad
                     else -> R.color.idle
                 },
             ),
