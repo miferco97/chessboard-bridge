@@ -90,6 +90,43 @@ class AppTest {
         }
     }
 
+    /** Seen on the tablet: Android handed over the link that it was just ending, and the app waited 30 s. */
+    @Test fun oldLinkWithoutServicesIsTriedAgainSoon() {
+        allow()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        app.getSharedPreferences("board", Context.MODE_PRIVATE).edit().putString("address", ADDRESS).commit()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.findViewById<Button>(R.id.action).performClick()
+        val gatt = shadowOf(adapter.getRemoteDevice(ADDRESS)).bluetoothGatts.last()
+        shadowOf(gatt).notifyConnection(ADDRESS)
+        shadowOf(gatt).gattCallback.onServicesDiscovered(gatt, BluetoothGatt.GATT_SUCCESS)
+        assertEquals(Link.WAITING, app.bridge.driver.link)
+        assertTrue("old link" in app.log.recentLines().toString())
+        pass(300)
+        assertEquals("nothing to do for the user", View.GONE, activity.findViewById<View>(R.id.action).visibility)
+        pass(1_900)
+        report(serve(1))
+        pass(300)
+        assertEquals(Link.READY, app.bridge.driver.link)
+    }
+
+    /** The app was open for a while without a board, and the user comes back to it. */
+    @Test fun openingTheAppLooksForTheBoardAtOnce() {
+        allow()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_OFF)
+        app.getSharedPreferences("board", Context.MODE_PRIVATE).edit().putString("address", ADDRESS).commit()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        app.connect()
+        controller.pause().stop()
+        pass(400_000)
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        assertEquals("a long pause", Link.WAITING, app.bridge.driver.link)
+        controller.start().resume()
+        pass(300)
+        assertEquals(Link.CONNECTING, app.bridge.driver.link)
+        app.disconnect()
+    }
+
     @Test fun boardPageChangesAndKeepsTheTimes() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         fun page() = BoardPage(app.language.wrap(activity), app) {}
@@ -374,6 +411,9 @@ class AppTest {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         activity.findViewById<Button>(R.id.action).performClick()
         report(serve(0))
+        pass(300)
+        assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.battery).visibility)
+        assertEquals("the board does not know it yet", "…", activity.findViewById<TextView>(R.id.batteryText).text.toString())
         for (charging in listOf(true, false)) {
             app.bridge.driver.onResponseData(byteArrayOf(0x41, 2, 0x0C, if (charging) 1 else 0, 32), app.now)
             pass(300)

@@ -13,6 +13,7 @@
     <string name="percent">%1$d\u00A0%%</string>
     <string name="charging">%1$d\u00A0%%, charging</string>
     <string name="battery_spoken">Board battery: %1$d %%</string>
+    <string name="battery_unknown">Board battery: not known yet</string>
     <string name="charging_spoken">Board battery: %1$d %%, charging</string>
     <string name="link_spoken">Board: %1$s</string>
     <plurals name="weak_pieces">

@@ -204,6 +204,8 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
 
         override fun onServicesDiscovered(source: BluetoothGatt, status: Int) {
             if (source !== gatt || opened) return
+            // Android gives no error here, only an empty list.
+            if (source.services.isEmpty()) return driver.onOldLink("no services, so Android was still ending the old link", now)
             commands = find(source, MoveProtocol.COMMAND_SERVICE, MoveProtocol.COMMAND_WRITE)
             if (commands == null) return lose(Loss.SILENT, "this is not a Chessnut Move")
             subscribe(source, MoveProtocol.POSITION_SERVICE, MoveProtocol.POSITION_NOTIFY)

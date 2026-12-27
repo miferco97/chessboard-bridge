@@ -148,6 +148,7 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         app.visible = true
+        app.bridge.driver.hurry(app.now)
         app.onScreen = shower
         app.onOtherBoard = { address -> explain(R.string.other_board, R.string.connect) { app.useBoard(address) } }
         show(app.bridge.screen)
@@ -320,18 +321,22 @@ class MainActivity : Activity() {
             setColorFilter(getColor(if (bad) R.color.text else colour))
             contentDescription = words.getString(R.string.link_spoken, screen.link.label[code])
         }
-        val battery = screen.battery.takeIf { ready }
-        findViewById<View>(R.id.battery).visibility = if (battery == null) View.GONE else View.VISIBLE
-        if (battery != null) {
+        findViewById<View>(R.id.battery).visibility = if (ready) View.VISIBLE else View.GONE
+        if (ready) {
+            // Null for up to 40 s after the board was switched on, because it does not know its battery yet.
+            val battery = screen.battery
+            val percent = battery?.percent ?: 0
+            val charging = battery?.charging == true
             findViewById<View>(R.id.battery).contentDescription =
-                words.getString(if (battery.charging) R.string.charging_spoken else R.string.battery_spoken, battery.percent)
-            findViewById<TextView>(R.id.batteryText).text = words.getString(R.string.percent, battery.percent)
+                if (battery == null) words.getString(R.string.battery_unknown)
+                else words.getString(if (charging) R.string.charging_spoken else R.string.battery_spoken, percent)
+            findViewById<TextView>(R.id.batteryText).text = if (battery == null) "…" else words.getString(R.string.percent, percent)
             findViewById<ImageView>(R.id.batteryIcon).run {
                 // The filled part of the picture lies between 4.5 and 16.5 of 24.
-                drawable.level = ((4.5 + 0.12 * battery.percent) / 24 * 10_000).toInt()
-                val colour = if (battery.charging) R.color.good_icon else if (battery.percent < 20) R.color.low else R.color.text
+                drawable.level = ((4.5 + 0.12 * percent) / 24 * 10_000).toInt()
+                val colour = if (charging) R.color.good_icon else if (battery != null && percent < 20) R.color.low else R.color.text
                 setColorFilter(getColor(if (bad) R.color.text else colour))
-                foreground = if (battery.charging) getDrawable(R.drawable.ic_bolt) else null
+                foreground = if (charging) getDrawable(R.drawable.ic_bolt) else null
             }
         }
         val action = findViewById<Button>(R.id.action)

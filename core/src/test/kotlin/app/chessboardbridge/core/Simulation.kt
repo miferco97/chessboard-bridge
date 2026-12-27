@@ -34,6 +34,11 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     var pieces = Placement.fromFen(START)!!.let { if (reversed) it.rotated() else it }
         private set
     var reachable = true
+    /** Android sometimes refuses the first try (code 133). */
+    var refusedOpens = 0
+    /** Just after its start the board does not know its battery and answers 0. */
+    var battery = 80
+    var charging = false
     var ignoreTargets = 0
     var stickTargets = 0
     var neverReports = false
@@ -64,6 +69,11 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
 
     private var connection = 0
     private var open = false
+    /** Android ends a closed link about 1 s later. Until then it hands over the old link, which has no services. */
+    private var oldLinkUntil = 0L
+    /** How often this happened. */
+    var oldLinks = 0
+        private set
     private var reports = false
     private var moving = false
     private var busy = false
@@ -74,20 +84,31 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     override fun open() {
         opens++
         val mine = ++connection
+        if (world.now < oldLinkUntil) return world.after(30) {
+            if (mine != connection) return@after
+            oldLinks++
+            driver.onOldLink("no services", world.now)
+        }
         world.after(if (reachable) 400 else 6_000) {
             if (mine != connection) return@after
             if (!reachable) return@after driver.onLost(Loss.NOT_FOUND, "board not found", world.now)
+            if (refusedOpens > 0) { refusedOpens--; return@after driver.onLost(Loss.ENDED, "the Bluetooth link ended (code 133)", world.now) }
             open = true
             reports = false
             driver.onOpened("simulated", world.now)
         }
     }
 
-    override fun close() { connection++; open = false }
+    override fun close() {
+        if (open) oldLinkUntil = world.now + 1_020
+        connection++
+        open = false
+    }
 
     fun drop() {
         if (!open) return
         close()
+        oldLinkUntil = 0
         driver.onLost(Loss.ENDED, "link lost", world.now)
     }
 
@@ -104,7 +125,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
 
     private fun handle(data: ByteArray) = when {
         data.contentEquals(MoveProtocol.ENABLE_REPORTS) -> { reports = !neverReports; report() }
-        data.contentEquals(MoveProtocol.ASK_BATTERY) -> driver.onResponseData(byteArrayOf(0x41, 3, 0x0C, 0, 80), world.now)
+        data.contentEquals(MoveProtocol.ASK_BATTERY) -> driver.onResponseData(byteArrayOf(0x41, 3, 0x0C, if (charging) 1 else 0, battery.toByte()), world.now)
         data.contentEquals(MoveProtocol.ASK_PIECES) -> {
             driver.onResponseData(byteArrayOf(0x41, 0x89.toByte(), 0x0B) + places().flatMapIndexed { i, (x, y) -> listOf(i, x, y, 90) }.map(Int::toByte), world.now)
         }

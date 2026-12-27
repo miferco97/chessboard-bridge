@@ -29,6 +29,8 @@ With a problem, a red window with large letters opens over the page. It says wha
 
 Touch the window or its cross to close it. Touch the red line to open it again.
 
+Beside the battery you see "…" for up to 40 seconds after you switch the board on, because the board does not know its battery yet.
+
 You can think with a piece in your hand. After 3 seconds the line says "Finish your move", and only after about 10 seconds the window says that a piece is missing.
 
 ## Board and settings

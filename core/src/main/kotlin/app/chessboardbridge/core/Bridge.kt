@@ -105,7 +105,7 @@ class Bridge(
     override fun onLink(link: Link, status: Status, now: Long) {
         linkStatus = status.takeIf { link != Link.OFF && link != Link.READY }
         core.onLink(link == Link.READY, now)
-        screen = screen.copy(link = link, status = shownStatus())
+        screen = screen.copy(link = link, status = shownStatus(), battery = screen.battery.takeIf { link == Link.READY })
     }
 
     /** Why there is no connection says more than "not connected", also while no game is open. */
