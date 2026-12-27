@@ -1,93 +1,82 @@
-# Chessboard Bridge
+<p align="center"><img src="docs/images/icon.svg" width="112" height="112" alt=""></p>
+<h1 align="center">Chessboard Bridge</h1>
+<p align="center">
+  Move a real piece on your chessboard, and the app plays the same move on the chess.com page.<br>
+  <sub>Unofficial Android app. Works with the Chessnut Move board. Version 0.1.0, English and Spanish.</sub>
+</p>
 
-A small unofficial Android app that connects a Chessnut Move board to chess.com.
-It opens chess.com in the app, reads the position from the page, moves the pieces, and plays your board moves on the page.
+> [!IMPORTANT]
+> This is an independent personal project of [miferco97](https://github.com/miferco97). It has no connection to Chess.com or to the maker of the board. chess.com has not approved this app. You use it at your own risk.
 
-It has no chess engine and suggests no moves. It sends only the moves that you make on the board.
-It does this in bot games, puzzles, lessons and analysis. In a game against a person it only follows the position, and you play your move on the screen, unless you switch on "Play against people from the board".
+<p align="center"><img src="docs/images/how-it-works.svg" width="880" alt="You move a piece by hand on your board. The app recognises the move over Bluetooth and plays it on the normal chess.com page. chess.com answers, and motors move the pieces of the opponent on your board."></p>
 
-This project is not affiliated with Chess.com or Chessnut. chess.com has not approved this app. You use it at your own risk.
+## Why this app
+
+It is made for older people who bought the board to play on a real chessboard on their own, with chess.com, and who do not know much about technology. In the author's experience, the apps that exist today are too complex for them and not robust enough, and do not say clearly what to do when something fails. This app makes it as simple as possible: one line on the screen says what happens now and, after a problem, what to do.
+
+## What the app does
+
+The board is a Bluetooth chessboard whose pieces move by motors. The app opens the normal chess.com website and keeps the board and the page equal:
+
+- You move a piece by hand on the board. The app plays the same move on the page.
+- The opponent moves on the page. Motors make the same move on the board.
+
+This works in bot games, puzzles, lessons and analysis. In a game against a person, the app at first only follows the position, and you play your move on the screen. The setting "Play against people from the board" sends your board moves to these games too. It is off until the user switches it on.
+
+## What it does not do
+
+- **No chess engine, no hints, no move suggestions.** The app knows the rules of chess only to see whether your move is legal.
+- **No automatic play.** Each move that it sends was made by hand on the board. A piece that the motors moved does not count as a move.
+- **No hidden identity.** chess.com can see which app this is.
+- **No server of its own, no account, no analytics.**
+
+## What it does on the chess.com page
+
+One script, [`adapter.js`](app/src/main/assets/adapter.js), works on pages of `https://www.chess.com`. It uses the board that the page already shows.
+
+- **It reads** the position with `getFEN()`, the colour of the user, the direction of the board, the end of the game, the type of the page, and whether a puzzle is solved.
+- **It plays** the move of the user with `move({from, to, promotion, animate: false, userGenerated: true})`. If the page does not take the move, it tries once more with a touch on the two squares.
+- **It presses** one button: the next puzzle, 2 s after the user solved one. This is a setting, off at first.
+- **It never** sends requests of its own to chess.com, and never reads the login, the chat or the data of other players.
+
+chess.com can recognise the app by:
+
+- the package name `app.chessboardbridge`, which the Android WebView sends in the `X-Requested-With` header of the page requests
+- the mark `wv` in the user agent, as in every app that shows a web page
+- the page objects `chessboardBridge` (messages to the app) and `chessboardBridgeInfo` (name, version and address of this repository)
+
+The details, the protections for games against people, and the state of the Connected Board requirements are in [docs/chess-com.md](docs/chess-com.md).
+
+## Privacy
+
+- The app's own code sends nothing over the internet. Only the chess.com page does, as in a browser.
+- You log in on the chess.com page. The app does not read your user name or your password.
+- The settings, the login of the page and a technical log stay on your device.
+- The log leaves the device only when you share a problem report yourself.
+
+More in [docs/privacy.md](docs/privacy.md).
 
 ## Use
+
+You need the board and a phone or tablet with Android 8 or later. Download the APK from [Releases](https://github.com/miferco97/chessboard-bridge/releases) and open it on the device, or [build the app](docs/development.md) yourself.
 
 1. Switch the board on and wait for the solid green light (about 30 s). Close other apps that use the board.
 2. Open the app and log in to chess.com with your password. Google does not allow its login inside apps.
 3. Press Connect. Start a bot game on chess.com.
 
-The line at the top shows what happens now, the connection and the battery of the board:
+The line at the top shows what happens now. Touch it to open "Board and settings":
 
-| Look of the text | Meaning |
-|---|---|
-| Green | Your move |
-| Blue | The board moves pieces. The Stop button is beside it |
-| Dark label | The app reads or sends your move |
-| No colour | Nothing to do: the opponent thinks, no game, or no connection |
-| The whole line is red | You must do something. The text says which piece and which square |
+<p align="center"><img src="docs/images/board-and-settings.png" width="880" alt="The page Board and settings: a drawing of the real pieces with a battery ring around each one, and the settings beside it. Play against people from the board is off."></p>
+<p align="center"><sub>"Board and settings" on a tablet, with a simulated board.</sub></p>
 
-Touch the line to open "Board and settings". It shows the real pieces with their batteries and has these settings:
-
-- Language: English or Spanish. "Automatic" uses the language of the device. chess.com follows.
-- "Play against people from the board": off at first. Your moves on the board then also go to games against people. They cannot be undone, and chess.com could restrict your account, because it has not approved this app. In a game of other people the app never sends a move.
-- "Keep my pieces on my side": the motors turn all pieces around when you play Black. Without it, the app follows the pieces as they stand. "Turn the board" turns them once.
-- Two waiting times. The first values are those of the Chessnut Next app: 0.8 s before a move is sent, and 2 s more before a wrong move is taken back.
-
-Captured pieces belong in the strips beside the a-file and the h-file, with some space between them. The motors fetch them from there for a new game.
-
-Moves that need care:
-
-- Castling: move the king first, then the rook. The castling of Chess960 is not recognised.
-- Promotion: a pawn that stands on the last rank for 1.5 s becomes a queen. For another piece, put that piece on the square instead of the pawn.
-- If you touch a piece that the motors have just put down, before the app has seen it there, the motors put it back. Then play the move again.
-
-The device needs a recent "Android System WebView" (version 125 or later). With an older one, some small windows of chess.com are outside the screen, for example the one to resign. The app says so.
-On Android 11 and older, Location must be on, because Android then needs it to find Bluetooth devices. The app does not use the location.
-
-## How chess.com can recognise the app
-
-The app does not hide itself. chess.com can see:
-
-- the package name `app.chessboardbridge`, which Android sends in the `X-Requested-With` header of the page requests
-- the mark `wv` in the user agent, as in every app that shows a web page
-- the page objects `chessboardBridge` (messages to the app) and `chessboardBridgeInfo` (name, version and address of this repository)
-
-It reads the position with `getFEN()` of the board on the page and plays with `move({from, to, promotion, animate: false, userGenerated: true})`. If the page does not take the move, it tries once more with a touch on the two squares.
+The settings, castling, promotion and help with problems are in [docs/use.md](docs/use.md).
 
 ## Development
 
-Everything runs in Docker. Connect the phone by USB and allow USB debugging.
+The app is written in Kotlin and has two parts. `core` holds the board protocol and the game rules, without Android. `app` holds the screen, the Bluetooth link and the script for the page. The tests play whole random games against a simulated board that fails at random.
 
-    ./dev test      all tests, without a phone
-    ./dev devices   is the phone visible?
-    ./dev install   build, install and start
-    ./dev log       live log
-    ./dev pull      copy the log file of the phone to logs/device.log
-    ./dev games 4000  whole random games with faults; run it after a change of the game rules
-    ./dev emulator  open a virtual phone on the desktop, then use ./dev install
-    ./dev demo      a simulated board for the virtual phone; "./dev demo off" ends it
+Commands, structure and repairs are in [docs/development.md](docs/development.md).
 
-The virtual phone cannot reach the real board. With `./dev demo` the debug version has a simulated one.
-`./dev demo e2e4` plays a move on it, `edge` puts a captured piece on the edge, `good` repairs that, and `drop` cuts the connection.
+## Contact
 
-## Structure
-
-| File | Task |
-|---|---|
-| `core/.../GameCore.kt` | Keeps board and page equal. Its header lists the safety rules |
-| `core/.../BoardDriver.kt` | Connects, reconnects, queues the commands |
-| `core/.../MoveProtocol.kt` | Bytes of the board |
-| `core/.../Places.kt` | Finds pieces that stop the motors |
-| `core/.../Chess.kt` | Legal moves |
-| `core/.../Text.kt` | Texts of the core in both languages. The other texts are in `res/values` and `res/values-es` |
-| `app/src/main/assets/adapter.js` | The only file that knows the chess.com page |
-| `app/.../AndroidRadio.kt` | Android Bluetooth |
-| `app/.../MainActivity.kt` | The screen: the line and chess.com |
-| `app/.../BoardPage.kt`, `BoardView.kt` | "Board and settings" and its drawing |
-
-`core` does not use Android. Its tests play whole games against a simulated board that fails at random.
-
-## When something fails
-
-- **Red line "chess.com has changed":** the text names the missing function. The log line `offers:` lists what the page has now. Repair `adapter.js`, then run `./dev test` and `./dev install`.
-- **A piece does not move:** the app tries three times, then lights the squares. In the log, `nothing moved` means that the board refused the command, and `stopped part way` means a blocked piece.
-- **"Stands on the edge" or "is too close":** the board refuses all motions while a captured piece stands in a bad place. Move the piece to the place that the text names. The app then tries again by itself.
-- **Any other case:** use Menu, "Send a problem report".
+For questions, problems and requests from chess.com, open an [issue](https://github.com/miferco97/chessboard-bridge/issues).

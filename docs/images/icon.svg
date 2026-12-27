@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Icon of Chessboard Bridge: a white knight inside an open ring">
+<g transform="translate(0 0) scale(7.111111111111111) translate(-18 -18)">
+<rect x="18" y="18" width="72" height="72" rx="16" fill="#96694A"/>
+<path d="M54,25 A29,29 0 1 1 25,54" fill="none" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round"/>
+<path transform="translate(32 32) scale(.44)" fill="#FFFFFF" fill-rule="evenodd" d="M43,12 L49,20 C68,21 79,38 76,75 H35 C35,62 50,57 51,45 C45,49 40,49 36,53 C32,58 24,56 23,49 C24,41 32,35 36,27 Z M42,31 a3,3 0 1 0 0.1,0 Z M27,78 H80 V87 H27 Z"/>
+</g>
+</svg>
