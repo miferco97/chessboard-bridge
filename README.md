@@ -2,7 +2,7 @@
 <h1 align="center">Chessboard Bridge</h1>
 <p align="center">
   Move a real piece on your chessboard, and the app plays the same move on the chess.com page.<br>
-  <sub>Unofficial Android app. Works with the Chessnut Move board. Version 0.1.0, English and Spanish.</sub>
+  <sub>Unofficial Android app. Works with the Chessnut Move board. Version 0.1.1, English and Spanish.</sub>
 </p>
 
 > [!IMPORTANT]
@@ -12,7 +12,7 @@
 
 ## Why this app
 
-It is made for older people who bought the board to play on a real chessboard on their own, with chess.com, and who do not know much about technology. In the author's experience, the apps that exist today are too complex for them and not robust enough, and do not say clearly what to do when something fails. This app makes it as simple as possible: one line on the screen says what happens now and, after a problem, what to do.
+It is made for older people who bought the board to play on a real chessboard on their own, with chess.com, and who do not know much about technology. In the author's experience, the apps that exist today are too complex for them and not robust enough, and do not say clearly what to do when something fails. This app makes it as simple as possible: one line on the screen says what happens now, and after a problem a window in large letters says what to do.
 
 ## What the app does
 

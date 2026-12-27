@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Title and status in one row. A phone has them in two, see layout/board_head.xml. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:minHeight="56dp"
+    android:orientation="horizontal"
+    android:paddingStart="20dp"
+    android:paddingEnd="8dp">
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="16dp"
+        android:accessibilityHeading="true"
+        android:fontFamily="sans-serif-medium"
+        android:text="@string/board"
+        android:textColor="@color/text"
+        android:textSize="@dimen/page_title"
+        tools:targetApi="28" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="end" android:orientation="horizontal">
+        <include layout="@layout/status" />
+    </LinearLayout>
+    <ImageButton android:id="@+id/close" style="@style/IconButton" android:contentDescription="@string/close" android:src="@drawable/ic_close" />
+</LinearLayout>

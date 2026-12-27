@@ -22,29 +22,35 @@
             android:fontFamily="sans-serif-medium"
             android:paddingTop="14dp"
             android:textColor="@color/text"
-            android:textSize="24sp" />
+            android:textSize="@dimen/notice_headline" />
         <ImageButton android:id="@+id/noticeClose" style="@style/IconButton" android:contentDescription="@string/close" android:src="@drawable/ic_close" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/noticeText"
+    <!-- With a very large font on a low screen the text scrolls, and the button stays. -->
+    <ScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:layout_marginEnd="20dp"
-        android:accessibilityLiveRegion="polite"
-        android:textColor="@color/text"
-        android:textSize="19sp" />
+        android:layout_weight="1"
+        android:fadeScrollbars="false">
+        <TextView
+            android:id="@+id/noticeText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:textColor="@color/text"
+            android:textSize="@dimen/notice_text" />
+    </ScrollView>
 
     <Button
-        android:id="@+id/noticeRetry"
+        android:id="@+id/noticeAction"
         style="@style/Action"
         android:layout_width="match_parent"
-        android:layout_height="56dp"
+        android:layout_height="@dimen/notice_button_height"
         android:layout_marginTop="12dp"
         android:layout_marginEnd="20dp"
         android:backgroundTint="@color/maple"
-        android:text="@string/retry"
         android:textColor="@color/chrome"
-        android:textSize="18sp" />
+        android:textSize="@dimen/notice_button" />
 </LinearLayout>

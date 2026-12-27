@@ -11,7 +11,7 @@
     android:paddingStart="10dp"
     android:paddingEnd="14dp">
 
-    <ImageView android:id="@+id/statusIcon" android:layout_width="20dp" android:layout_height="20dp" android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/statusIcon" android:layout_width="@dimen/icon_status" android:layout_height="@dimen/icon_status" android:importantForAccessibility="no" />
 
     <TextView
         android:id="@+id/status"
@@ -23,5 +23,5 @@
         android:maxLines="6"
         android:paddingVertical="4dp"
         android:textColor="@color/text"
-        android:textSize="15sp" />
+        android:textSize="@dimen/text_status" />
 </LinearLayout>

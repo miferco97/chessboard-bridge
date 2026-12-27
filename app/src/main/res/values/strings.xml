@@ -4,6 +4,7 @@
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect the board</string>
     <string name="retry">Retry</string>
+    <string name="go_on">Continue</string>
     <string name="stop">Stop</string>
     <string name="menu">Menu</string>
     <string name="board">Board and settings</string>
@@ -48,6 +49,8 @@
     <string name="reload">Reload the page</string>
     <string name="share">Send a problem report</string>
     <string name="channel">Keeps the board connected</string>
+    <string name="own_risk">You use this app at your own risk. chess.com has not approved it and could restrict your account.</string>
+    <string name="accept">I accept</string>
     <string name="old_webview">This device needs an update: install \"Android System WebView\" from the Play Store.</string>
     <string name="aged_webview">Some buttons of chess.com do not work on this device, for example the one to resign. Install the update from the Play Store to repair them.</string>
     <string name="other_board">Your last board is not here, but another Chessnut Move is. Do you want to use this one from now on?</string>

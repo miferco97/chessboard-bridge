@@ -25,7 +25,8 @@ class Notice {
             headline == null -> {
                 if (!repairing) shown = null
                 val triesAgain = status.phase == Phase.MOVING && closed?.phase == Phase.STUCK
-                if (status.phase == Phase.IN_SYNC || status.phase == Phase.OVER || triesAgain) closed = null
+                val connected = status.phase != Phase.OFFLINE && closed?.phase == Phase.OFFLINE
+                if (status.phase == Phase.IN_SYNC || status.phase == Phase.OVER || triesAgain || connected) closed = null
             }
             isClosed(status) -> shown = null
             now - seenAt >= SETTLE -> {
@@ -41,9 +42,12 @@ class Notice {
         shown = null
     }
 
+    fun open() { closed = null }
+
     private companion object {
         /** During a normal move the board can look wrong for a moment. In a real capture it was 0.7 s. */
         const val SETTLE = 1_200L
-        const val READING = 4_000L
+        /** For the longest text of a problem that the board repairs itself. */
+        const val READING = 6_500L
     }
 }

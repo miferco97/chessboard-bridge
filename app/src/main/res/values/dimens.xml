@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sizes for a phone in the hand. values-sw600dp has those for a tablet. -->
+<resources>
+    <dimen name="text_status">15sp</dimen>
+    <dimen name="text_button">15sp</dimen>
+    <dimen name="text_battery">13sp</dimen>
+    <dimen name="text_weak">12sp</dimen>
+    <dimen name="notice_headline">24sp</dimen>
+    <dimen name="notice_text">19sp</dimen>
+    <dimen name="notice_button">18sp</dimen>
+    <dimen name="notice_button_height">56dp</dimen>
+    <dimen name="notice_width">460dp</dimen>
+    <dimen name="icon_status">20dp</dimen>
+    <dimen name="icon_link">22dp</dimen>
+    <dimen name="icon_battery">24dp</dimen>
+    <dimen name="bar_height">48dp</dimen>
+    <dimen name="bar_button_height">44dp</dimen>
+    <dimen name="button_height">48dp</dimen>
+    <dimen name="page_title">22sp</dimen>
+    <dimen name="page_setting">17sp</dimen>
+    <dimen name="page_text">14sp</dimen>
+    <dimen name="page_piece">15sp</dimen>
+    <dimen name="page_small">13sp</dimen>
+    <dimen name="page_value">17sp</dimen>
+</resources>

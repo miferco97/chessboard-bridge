@@ -10,7 +10,6 @@ interface PagePort {
 /** Everything the screen shows. */
 data class Screen(
     val link: Link = Link.OFF,
-    val linkReason: Text? = null,
     val battery: BoardMessage.Battery? = null,
     val firmware: String? = null,
     val pieces: List<PieceBattery> = emptyList(),
@@ -38,6 +37,9 @@ class Bridge(
     private val core = GameCore(this, timing)
     private val notice = Notice()
     private var logPiecesAt = 0L
+    private var gameStatus = Screen().status
+    /** Null while the board is connected, or while the user does not want it. */
+    private var linkStatus: Status? = null
 
     var screen = Screen()
         private set(value) {
@@ -60,6 +62,12 @@ class Bridge(
     fun closeNotice() {
         notice.close()
         showNotice(null)
+    }
+
+    /** The user wants to read a closed notice again. */
+    fun openNotice(now: Long) {
+        notice.open()
+        showNotice(notice.update(screen.status, now))
     }
 
     private fun showNotice(next: Status?) {
@@ -94,9 +102,16 @@ class Bridge(
 
     fun orient(matchScreen: Boolean, otherSide: Boolean, now: Long) = core.orient(matchScreen, otherSide, now)
 
-    override fun onLink(link: Link, reason: Text, now: Long) {
-        screen = screen.copy(link = link, linkReason = reason)
+    override fun onLink(link: Link, status: Status, now: Long) {
+        linkStatus = status.takeIf { link != Link.OFF && link != Link.READY }
         core.onLink(link == Link.READY, now)
+        screen = screen.copy(link = link, status = shownStatus())
+    }
+
+    /** Why there is no connection says more than "not connected", also while no game is open. */
+    private fun shownStatus(): Status {
+        val nothingElse = gameStatus.headline == null && gameStatus.phase in setOf(Phase.OFFLINE, Phase.NO_PAGE, Phase.NO_GAME)
+        return linkStatus.takeIf { nothingElse } ?: gameStatus
     }
 
     override fun onBoardMessage(message: BoardMessage, now: Long) {
@@ -142,7 +157,8 @@ class Bridge(
     override fun status(status: Status) {
         // The log must hold the batteries and the places at this moment.
         if (status.phase == Phase.STUCK) logPiecesAt = 0
-        screen = screen.copy(status = status)
+        gameStatus = status
+        screen = screen.copy(status = shownStatus())
     }
 
     override fun sight(sight: Sight) {

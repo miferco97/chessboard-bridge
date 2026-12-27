@@ -215,6 +215,20 @@ class AppTest {
         ShadowDialog.getLatestDialog().dismiss()
     }
 
+    @Test fun riskIsAcceptedOnceAtTheFirstStart() {
+        /** The notice after a start, or null. The simulated WebView can bring another dialog. */
+        fun notice(): android.app.AlertDialog? {
+            ShadowDialog.reset()
+            Robolectric.buildActivity(MainActivity::class.java).setup()
+            return ShadowDialog.getShownDialogs().filterIsInstance<android.app.AlertDialog>()
+                .firstOrNull { "own risk" in it.findViewById<TextView>(android.R.id.message).text }
+        }
+        notice()!!.dismiss()
+        notice()!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        pass(100)
+        assertEquals(null, notice())
+    }
+
     @Test fun refusedPermissionIsExplained() {
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         ShadowDialog.reset()
@@ -229,7 +243,7 @@ class AppTest {
         shadowOf(app.getSystemService(LocationManager::class.java)).setLocationEnabled(false)
         app.connect()
         pass(200)
-        assertTrue(app.bridge.screen.linkReason.toString(), "Location" in app.bridge.screen.linkReason.toString())
+        app.bridge.screen.status.full.en.let { assertTrue(it, "Location is off" in it) }
         app.disconnect()
     }
 
@@ -256,18 +270,21 @@ class AppTest {
         view(R.id.action).performClick()
         val gatt = serve(0)
         report(gatt)
-        for (closer in listOf(R.id.notice, R.id.noticeClose)) {
+        for (closer in listOf(R.id.notice, R.id.noticeText, R.id.noticeClose)) {
             app.bridge.onPage(Page(Mode.BOT, "$start w KQkq - 0 1", userIsWhite = true), app.now)
             pass(1_000)
             assertEquals(View.GONE, view(R.id.notice).visibility)
             report(gatt, start.replace("PPPPPPPP", "PPPP1PPP"))
-            pass(5_000)
+            // The page reports again and again.
+            repeat(3) { app.bridge.onPage(Page(Mode.BOT, "$start w KQkq - 0 1", userIsWhite = true), app.now); pass(4_000) }
             assertEquals(View.VISIBLE, view(R.id.notice).visibility)
             assertEquals("A piece is missing", activity.findViewById<TextView>(R.id.noticeHeadline).text.toString())
             assertEquals("A piece is missing", activity.findViewById<TextView>(R.id.status).text.toString())
-            assertEquals(listOf(View.VISIBLE, View.GONE), listOf(R.id.noticeRetry, R.id.action).map { view(it).visibility })
+            assertEquals(listOf(View.VISIBLE, View.GONE), listOf(R.id.noticeAction, R.id.action).map { view(it).visibility })
             view(closer).performClick()
             assertEquals("then the line offers the button", listOf(View.GONE, View.VISIBLE), listOf(R.id.notice, R.id.action).map { view(it).visibility })
+            view(R.id.bar).performClick()
+            assertEquals("a touch on the line opens it again", View.VISIBLE, view(R.id.notice).visibility)
             report(gatt)
             pass(1_000)
         }
@@ -314,8 +331,9 @@ class AppTest {
         val shown = activity.findViewById<TextView>(R.id.status).text.toString()
         assertTrue("also without a game on the page: $shown", "Bluetooth is off" in shown)
         assertEquals(Link.WAITING, app.bridge.driver.link)
-        val reason = app.bridge.screen.linkReason.toString()
-        assertTrue(reason, "Bluetooth is off" in reason)
+        pass(1_500)
+        assertEquals("Bluetooth is off", activity.findViewById<TextView>(R.id.noticeHeadline).text.toString())
+        assertEquals("nothing to press here", View.GONE, activity.findViewById<View>(R.id.noticeAction).visibility)
         app.disconnect()
         assertEquals(Link.OFF, app.bridge.driver.link)
     }

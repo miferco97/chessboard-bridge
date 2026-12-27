@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-This page describes version 0.1.0. There is no company and no server behind the app.
+This page describes version 0.1.1. There is no company and no server behind the app.
 
 **The app's own code sends no data over the internet.** It has no account, no analytics, no advertising and no crash reports to the author.
 

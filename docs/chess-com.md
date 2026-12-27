@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-This page is for a reader at chess.com. It describes version 0.1.0. The app is not approved by chess.com and has no connection to it.
+This page is for a reader at chess.com. It describes version 0.1.1. The app is not approved by chess.com and has no connection to it.
 
 ## The way of a move
 
@@ -66,7 +66,7 @@ Android decides whether it sends the header. The two page objects do not depend 
 
 The app uses the board on the page because the official Connected Board interface is only for approved applications. The author plans to ask chess.com for this access.
 
-| Requirement | Version 0.1.0 |
+| Requirement | Version 0.1.1 |
 |---|---|
 | WebView of chess.com that the user can use | Yes. This is the main screen of the app |
 | WebSocket server that talks to chess.com | No |

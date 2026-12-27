@@ -24,6 +24,40 @@ enum class Link(val label: Text) {
     READY(Text("Connected", "Conectado")),
 }
 
+/**
+ * Why the board cannot be reached, and what the user can do. The log gets the technical detail.
+ * [needsUser]: it does not go away by itself, so the user must know it at once.
+ */
+enum class Loss(val headline: Text, val text: Text, val needsUser: Boolean = false) {
+    NOT_FOUND(
+        Text("Board not found", "No se encuentra el tablero"),
+        Text("Switch it on and wait until its green light stays on.", "Enciéndelo y espera a que la luz verde quede fija."),
+        needsUser = true,
+    ),
+    BLUETOOTH_OFF(
+        Text("Bluetooth is off", "El Bluetooth está apagado"),
+        Text("Switch it on in the Android settings.", "Enciéndelo en los ajustes de Android."),
+        needsUser = true,
+    ),
+    LOCATION_OFF(
+        Text("Location is off", "La ubicación está desactivada"),
+        Text("Switch it on in the Android settings. Android needs it to find the board.", "Actívala en los ajustes de Android, que la necesita para encontrar el tablero."),
+        needsUser = true,
+    ),
+    ANDROID(
+        Text("Bluetooth does not work", "El Bluetooth no funciona"),
+        Text("Switch it off and on again in the Android settings.", "Apágalo y vuelve a encenderlo en los ajustes de Android."),
+    ),
+    ENDED(
+        Text("Connection lost", "Se ha perdido la conexión"),
+        Text("The app tries again by itself. Keep the board near.", "La aplicación vuelve a intentarlo sola. Deja el tablero cerca."),
+    ),
+    SILENT(
+        Text("The board does not answer", "El tablero no responde"),
+        Text("Switch it off and on again. Close other apps that use it.", "Apágalo y vuelve a encenderlo. Cierra otras aplicaciones que lo usen."),
+    ),
+}
+
 /** Times in milliseconds. */
 data class LinkTiming(
     val retryDelays: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000),
@@ -48,7 +82,8 @@ class BoardDriver(
     private val timing: LinkTiming = LinkTiming(),
 ) {
     interface Listener {
-        fun onLink(link: Link, reason: Text, now: Long)
+        /** [status] is for the user, and matters while the board is not connected. */
+        fun onLink(link: Link, status: Status, now: Long)
         fun onBoardMessage(message: BoardMessage, now: Long)
         /** The board has received this command. */
         fun onSent(name: String, now: Long)
@@ -61,6 +96,8 @@ class BoardDriver(
     private var since = 0L
     private var retryAt = 0L
     private var failures = 0
+    /** What the user sees until the board is connected. Null after a short break, which the app repairs by itself. */
+    private var loss: Loss? = null
     private var wakeTries = 0
     private var silentLinks = 0
     private var heardReport = false
@@ -76,6 +113,7 @@ class BoardDriver(
         if (link != Link.OFF) return
         failures = 0
         silentLinks = 0
+        loss = null
         open(now)
     }
 
@@ -83,7 +121,7 @@ class BoardDriver(
         if (link == Link.OFF) return
         radio.close()
         reset()
-        change(Link.OFF, Text("you disconnected", "lo has desconectado"), now)
+        change(Link.OFF, "you disconnected", now)
     }
 
     /** Bluetooth came back or the user is impatient: do not wait for the next try. */
@@ -107,7 +145,7 @@ class BoardDriver(
         when (link) {
             Link.OFF -> return
             Link.WAITING -> if (now >= retryAt) open(now)
-            Link.CONNECTING -> if (now - since > timing.openTimeout) fail(Text("no answer while connecting", "el tablero no responde"), now)
+            Link.CONNECTING -> if (now - since > timing.openTimeout) fail(Loss.SILENT, "no answer while connecting", now)
             Link.WAKING -> wake(now)
             Link.READY -> if (now >= nextHeartbeat) {
                 nextHeartbeat = now + timing.heartbeat
@@ -123,14 +161,16 @@ class BoardDriver(
         wakeTries = 0
         heardReport = false
         reader = MoveProtocol.Reader()
-        change(Link.WAKING, if (silentLinks > 0) STARTING else Text(details, details), now)
+        loss = null
+        change(Link.WAKING, details, now)
         wake(now)
         pump(now)
     }
 
-    fun onLost(reason: Text, now: Long) {
+    /** [detail] is for the log. */
+    fun onLost(loss: Loss, detail: String, now: Long) {
         if (link == Link.OFF || link == Link.WAITING) return
-        fail(reason, now)
+        fail(loss, detail, now)
     }
 
     fun onWritten(ok: Boolean, now: Long) {
@@ -143,7 +183,7 @@ class BoardDriver(
         }
         command.failures++
         journal.add("board", "write failed: ${command.name}")
-        if (command.failures >= 2) return fail(Text("the board refused '${command.name}'", "el tablero no responde"), now)
+        if (command.failures >= 2) return fail(Loss.SILENT, "the board refused '${command.name}'", now)
         if (queue.none { it.name == command.name }) queue.addFirst(command)
     }
 
@@ -157,7 +197,7 @@ class BoardDriver(
             heardReport = true
             failures = 0
             silentLinks = 0
-            if (link == Link.WAKING) ready(Text("first position received", "primera posición recibida"), now)
+            if (link == Link.WAKING) ready("first position received", now)
         }
         listener.onBoardMessage(message, now)
     }
@@ -165,7 +205,7 @@ class BoardDriver(
     fun onResponseData(data: ByteArray, now: Long) = listener.onBoardMessage(reader.response(data), now)
 
     private fun open(now: Long) {
-        change(Link.CONNECTING, if (silentLinks > 0) STARTING else Text("try ${failures + 1}", "intento ${failures + 1}"), now)
+        change(Link.CONNECTING, "try ${failures + 1}", now)
         radio.open()
     }
 
@@ -179,16 +219,16 @@ class BoardDriver(
         }
         silentLinks++
         if (silentLinks >= timing.silentLinks) {
-            return ready(Text("connected, but the board sends no position", "conectado, pero el tablero no responde"), now)
+            return ready("connected, but the board sends no position", now)
         }
         radio.close()
         reset()
         retryAt = now + timing.retryDelays[0]
-        change(Link.WAITING, STARTING, now)
+        change(Link.WAITING, "the board sends no position, so it probably starts", now)
     }
 
-    private fun ready(reason: Text, now: Long) {
-        change(Link.READY, reason, now)
+    private fun ready(detail: String, now: Long) {
+        change(Link.READY, detail, now)
         // Just after the start the board does not know its batteries yet, so ask again soon.
         nextHeartbeat = now + timing.heartbeat / 3
         send("firmware", MoveProtocol.ASK_FIRMWARE)
@@ -198,7 +238,7 @@ class BoardDriver(
 
     private fun pump(now: Long) {
         writing?.let {
-            if (now - writeStarted > timing.writeTimeout) fail(Text("no reply to '${it.name}'", "el tablero no responde"), now)
+            if (now - writeStarted > timing.writeTimeout) fail(Loss.SILENT, "no reply to '${it.name}'", now)
             return
         }
         if (now - lastWrite < timing.writeGap) return
@@ -209,13 +249,19 @@ class BoardDriver(
         if (!radio.write(command.data, command.withReply)) onWritten(false, now)
     }
 
-    private fun fail(reason: Text, now: Long) {
+    private fun fail(cause: Loss, detail: String, now: Long) {
         radio.close()
         reset()
         val delay = timing.retryDelays[failures.coerceAtMost(timing.retryDelays.lastIndex)]
         failures++
+        loss = when {
+            cause.needsUser -> cause
+            failures == 1 -> null
+            // The search for a board that is off can end in several ways.
+            else -> loss.takeIf { it == Loss.NOT_FOUND } ?: cause
+        }
         retryAt = now + delay
-        change(Link.WAITING, Text("$reason. Next try in ${delay / 1000} s", "${reason.es}. Nuevo intento en ${delay / 1000} s"), now)
+        change(Link.WAITING, "$detail. Next try in ${delay / 1000} s", now)
     }
 
     private fun reset() {
@@ -223,18 +269,19 @@ class BoardDriver(
         writing = null
     }
 
-    private fun change(next: Link, reason: Text, now: Long) {
+    private fun change(next: Link, detail: String, now: Long) {
         link = next
         since = now
-        journal.add("link", "$next: $reason")
-        listener.onLink(next, reason, now)
+        journal.add("link", "$next: $detail")
+        val text = loss?.text ?: if (silentLinks > 0) STARTING else next.label
+        listener.onLink(next, Status(Phase.OFFLINE, text, headline = loss?.headline), now)
     }
 
     companion object {
-        /** The reason of every step while the app waits for a board that starts. */
+        /** The text of every step while the app waits for a board that starts. */
         val STARTING = Text(
-            "The board is starting. Wait until its green light stays on",
-            "El tablero se está encendiendo. Espera a que su luz verde quede fija",
+            "The board is starting. Wait until its green light stays on.",
+            "El tablero se está encendiendo. Espera a que su luz verde quede fija.",
         )
     }
 }

@@ -57,6 +57,15 @@ class MainActivity : Activity() {
         build()
         openWeb(getPreferences(MODE_PRIVATE).getString("address", null) ?: app.language.address(BOTS))
         if (settingsAutoConnect && missingPermissions().isEmpty()) connect()
+        askAcceptance()
+    }
+
+    /** Once, at the first start. Who installs only the APK does not see the README. */
+    private fun askAcceptance() {
+        if (getPreferences(MODE_PRIVATE).getBoolean("accepted", false)) return
+        AlertDialog.Builder(words, android.R.style.Theme_DeviceDefault_Dialog_Alert).setMessage(R.string.own_risk).setCancelable(false)
+            .setPositiveButton(R.string.accept) { _, _ -> getPreferences(MODE_PRIVATE).edit().putBoolean("accepted", true).apply() }
+            .show()
     }
 
     /** Makes the screen for the present language and size. The chess.com page is only moved, so a game goes on. */
@@ -76,10 +85,14 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         findViewById<View>(R.id.menu).setOnClickListener(::showMenu)
-        findViewById<View>(R.id.bar).setOnClickListener { showBoardPage() }
-        for (id in listOf(R.id.notice, R.id.noticeClose)) findViewById<View>(id).setOnClickListener { app.bridge.closeNotice() }
-        findViewById<View>(R.id.noticeRetry).setOnClickListener { app.bridge.retry(app.now) }
-        if (wide) findViewById<View>(R.id.notice).layoutParams.width = (460 * resources.displayMetrics.density).toInt()
+        findViewById<View>(R.id.bar).setOnClickListener {
+            if (app.bridge.screen.noticeClosed) app.bridge.openNotice(app.now) else showBoardPage()
+        }
+        for (id in listOf(R.id.notice, R.id.noticeText, R.id.noticeClose)) findViewById<View>(id).setOnClickListener { app.bridge.closeNotice() }
+        // A low screen needs the whole width, or a long text hides below the button.
+        val low = resources.configuration.screenHeightDp < 480
+        if (wide && !low) findViewById<View>(R.id.notice).layoutParams.width =
+            minOf(resources.getDimensionPixelSize(R.dimen.notice_width), ((resources.configuration.screenWidthDp - 20) * resources.displayMetrics.density).toInt())
         showLog()
     }
 
@@ -280,16 +293,18 @@ class MainActivity : Activity() {
             }
         }
         val action = findViewById<Button>(R.id.action)
+        val paused = screen.status.phase == Phase.PAUSED
         // The notice has its own button.
-        val canRetry = screen.link == Link.WAITING || screen.status.phase == Phase.PAUSED || screen.status.canRetry && screen.noticeClosed
+        val canRetry = screen.link == Link.WAITING || screen.status.canRetry && screen.noticeClosed
         when {
             screen.link == Link.OFF -> action.offer(R.string.connect, ::connect)
             screen.status.phase == Phase.MOVING -> action.offer(R.string.stop) { app.bridge.stop(app.now) }
+            paused -> action.offer(R.string.go_on) { app.bridge.retry(app.now) }
             canRetry -> action.offer(R.string.retry) { app.bridge.retry(app.now) }
             else -> action.visibility = View.GONE
         }
-        // On a phone the name of a problem and its button need the whole line.
-        val tight = bad && !wide && action.visibility == View.VISIBLE
+        // On a phone the name of a problem and its button need the whole line. After a stop the text must not break either.
+        val tight = (bad || paused) && !wide && action.visibility == View.VISIBLE
         findViewById<View>(R.id.link).visibility = if (tight) View.GONE else View.VISIBLE
         if (tight) findViewById<View>(R.id.battery).visibility = View.GONE
         val strong = screen.link == Link.OFF || bad
@@ -313,7 +328,13 @@ class MainActivity : Activity() {
         if (notice == null) return
         findViewById<TextView>(R.id.noticeHeadline).put(notice.headline!![code])
         findViewById<TextView>(R.id.noticeText).put(notice.text[code])
-        findViewById<View>(R.id.noticeRetry).visibility = if (notice.canRetry && !notice.boardRepairs) View.VISIBLE else View.GONE
+        findViewById<Button>(R.id.noticeAction).run {
+            when {
+                notice.phase == Phase.NO_PAGE -> offer(R.string.reload, ::reload)
+                notice.canRetry && !notice.boardRepairs -> offer(R.string.retry) { app.bridge.retry(app.now) }
+                else -> visibility = View.GONE
+            }
+        }
     }
 
     private fun Button.offer(text: Int, run: () -> Unit) {

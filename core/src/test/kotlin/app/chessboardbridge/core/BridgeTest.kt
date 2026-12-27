@@ -123,7 +123,7 @@ class BridgeTest {
     }
 
     @Test fun spanishKnowsTheGenderOfThePieces() {
-        assertEquals("Falta un peón blanco en el tablero. Ponlo a un lado, fuera de las casillas.", PlaceTexts.missing('P').es)
+        assertEquals("Falta un peón blanco. Ponlo en la franja lateral, junto a las casillas.", PlaceTexts.missing('P').es)
         assertEquals("El alfil negro junto a a1 está en el borde. Apártalo del borde.", PlaceTexts.onTheEdge('b', "a1", "a1").es)
         assertEquals("La torre blanca junto a a1 está demasiado cerca del rey negro. Sepárala un poco más.", PlaceTexts.tooClose('R', "a1", null, 'k').es)
     }
@@ -157,7 +157,7 @@ class BridgeTest {
         waitFor(Phase.WRONG)
         bridge.retry(world.now)
         waitFor(Phase.STUCK)
-        assertTrue(run(5_000) { "A white pawn is not on the board" in status.text.en }, status.text.en)
+        assertTrue(run(5_000) { "A white pawn is missing" in status.text.en }, status.text.en)
         board.beside.remove(7)
         waitFor(Phase.IN_SYNC, 10_000)
         assertEquals(page.placement, board.pieces)
@@ -301,9 +301,9 @@ class BridgeTest {
         val on = world.now
         start()
         run(12_000)
-        val texts = mutableSetOf<Text?>()
-        run(20_000) { texts += bridge.screen.linkReason; false }
-        assertEquals<Set<Text?>>(setOf(BoardDriver.STARTING), texts, "one calm text, not a new one at each try")
+        val texts = mutableSetOf<Text>()
+        run(20_000) { texts += status.full; false }
+        assertEquals<Set<Text>>(setOf(BoardDriver.STARTING), texts, "one calm text, not a new one at each try")
         run(33_000 - (world.now - on))
         board.neverReports = false
         waitFor(Phase.IN_SYNC, 4_000)
@@ -345,30 +345,97 @@ class BridgeTest {
             assertNotNull(bridge.screen.notice, "the board still works")
             assertTrue(run(15_000) { bridge.screen.notice == null })
             assertEquals(Phase.IN_SYNC, status.phase)
-            assertTrue(world.now - opened >= 4_000, "time to read it")
+            assertTrue(world.now - opened >= 6_500, "time to read it")
         }
     }
 
     @Test fun noticeStaysUntilTheUserHasPutThePieceBack() = ready(Table(10)).run {
         val start = page.placement
         byHand(without(start, 52))
-        assertTrue(run(10_000) { bridge.screen.notice?.headline?.en == "A piece is missing" })
+        assertFalse(run(9_500) { bridge.screen.status.headline != null }, "a player can think with a piece in the hand")
+        assertEquals("Finish your move", status.text.en)
+        assertTrue(run(3_000) { bridge.screen.notice?.headline?.en == "A piece is missing" })
+        assertTrue(status.text.en.startsWith("White pawn on e2. Finish your move"), status.text.en)
         run(60_000)
         assertNotNull(bridge.screen.notice)
         byHand(start)
         assertEquals(null, bridge.screen.notice)
 
         byHand(without(start, 52))
-        assertTrue(run(10_000) { bridge.screen.notice != null })
+        assertTrue(run(15_000) { bridge.screen.notice != null })
         bridge.closeNotice()
         run(20_000)
         assertEquals(null, bridge.screen.notice, "closed stays closed")
         assertTrue(bridge.screen.noticeClosed)
+        bridge.openNotice(world.now)
+        assertEquals("A piece is missing", bridge.screen.notice?.headline?.en, "a touch on the line opens it at once")
+        bridge.closeNotice()
         byHand(start)
         run(500)
         assertFalse(bridge.screen.noticeClosed)
         byHand(without(start, 52))
-        assertTrue(run(10_000) { bridge.screen.notice != null }, "a new problem opens it again")
+        assertTrue(run(15_000) { bridge.screen.notice != null }, "a new problem opens it again")
+    }
+
+    @Test fun boardThatIsOffIsExplainedUntilItIsBack() = ready(Table(5)).run {
+        board.reachable = false
+        board.drop()
+        assertEquals(null, bridge.screen.notice)
+        assertEquals("Reconnecting", status.full.en, "the first break is probably short")
+        assertTrue(run(20_000) { bridge.screen.notice?.headline?.es == "No se encuentra el tablero" }, "$status")
+        assertFalse(run(60_000) { bridge.screen.notice == null }, "it stays, also while the app searches")
+        bridge.closeNotice()
+        assertFalse(run(60_000) { bridge.screen.notice != null }, "closed stays closed")
+        board.reachable = true
+        waitFor(Phase.IN_SYNC)
+        run(500)
+        board.reachable = false
+        board.drop()
+        assertTrue(run(20_000) { bridge.screen.notice != null }, "the next time it opens again")
+        board.reachable = true
+        assertTrue(run(60_000) { bridge.screen.notice == null })
+    }
+
+    @Test fun shortBreakShowsNoNotice() = ready(Table(6)).run {
+        board.drop()
+        assertFalse(run(10_000) { bridge.screen.status.headline != null })
+        assertEquals(Phase.IN_SYNC, status.phase)
+    }
+
+    /** Several quick failures in a row are no short break. */
+    @Test fun secondLossIsExplained() {
+        val seen = mutableListOf<String?>()
+        val radio = object : Radio {
+            override fun open() = Unit
+            override fun close() = Unit
+            override fun write(data: ByteArray, withReply: Boolean) = true
+        }
+        val driver = BoardDriver(radio, { _, _ -> }, object : BoardDriver.Listener {
+            override fun onLink(link: Link, status: Status, now: Long) { if (link == Link.WAITING) seen += status.headline?.en }
+            override fun onBoardMessage(message: BoardMessage, now: Long) = Unit
+            override fun onSent(name: String, now: Long) = Unit
+        })
+        driver.connect(0)
+        for ((n, loss) in listOf(Loss.ENDED, Loss.ENDED, Loss.NOT_FOUND, Loss.ENDED, Loss.BLUETOOTH_OFF, Loss.SILENT).withIndex()) {
+            driver.onLost(loss, "test", n * 100_000L)
+            driver.tick(n * 100_000L + 50_000)
+        }
+        assertEquals(listOf(null, "Connection lost", "Board not found", "Board not found", "Bluetooth is off", "The board does not answer"), seen)
+    }
+
+    @Test fun silentPageIsExplained() = ready(Table(13)).run {
+        for (now in world.now..world.now + 20_000 step 100) bridge.tick(now)
+        assertEquals("chess.com does not answer", bridge.screen.notice?.headline?.en)
+        bridge.onPageGone(world.now + 20_000)
+        bridge.tick(world.now + 20_100)
+        assertEquals(null, bridge.screen.notice, "the user reloads the page")
+    }
+
+    @Test fun moveForTheScreenIsWrittenForPeople() {
+        val pawn = Move(12, 4, 'q')
+        assertEquals("Ahora juega de e7 a e8 en la pantalla y elige la dama.", playOnScreen(pawn).es)
+        assertEquals("Now play e7 to e8 on the screen and choose the knight.", playOnScreen(pawn.copy(promotion = 'n')).en)
+        assertEquals("Ahora juega de e2 a e4 en la pantalla.", playOnScreen(Move(52, 36)).es)
     }
 
     @Test fun retryInVainOpensTheNoticeAgain() = ready(Table(4)).run {
@@ -477,7 +544,8 @@ class BridgeTest {
     @Test fun changedOrUnknownPageStopsEverything() = ready(Table(13)).run {
         bridge.onPage(Page(Mode.BOT, START, missing = listOf("getFEN")), world.now)
         assertEquals(Phase.PAGE_CHANGED, status.phase)
-        assertTrue("getFEN" in status.text.en)
+        assertTrue(journal.any { "getFEN" in it }, "the name of the function is only for the log")
+        assertFalse("getFEN" in status.full.en)
         bridge.onPage(Page(Mode.UNKNOWN, "8/8/8/8/8/8/8/K1k5 w - - 0 1"), world.now)
         assertEquals(Phase.NO_GAME, status.phase)
         bridge.tick(world.now + 2_000)
@@ -728,7 +796,7 @@ class BridgeTest {
         val before = start("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1")
         core.onBoard(before.play(before.move("e4d5")).placement, 2_000)
         ticks(2_000, 8_000)
-        assertTrue("did not accept" in status!!.text.en, "$status")
+        assertTrue("not accepted" in status!!.full.en, "$status")
         ticks(8_000, 11_000)
         assertEquals(listOf("e4d5", "e4d5"), sent)
         assertEquals(before.placement, targets.firstOrNull())

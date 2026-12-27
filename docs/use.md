@@ -5,8 +5,9 @@
 ## Start
 
 1. Switch the board on and wait for the solid green light (about 30 s). Close other apps that use the board.
-2. Open the app and log in to chess.com with your password. Google does not allow its login inside apps.
-3. Press Connect. Start a bot game on chess.com.
+2. Open the app. At the first start it says that you use it at your own risk: press "I accept".
+3. Log in to chess.com with your password. Google does not allow its login inside apps.
+4. Press Connect. Start a bot game on chess.com.
 
 In bot games, puzzles, lessons and analysis the app plays your board moves on the page. In a game against a person it only follows the position, and you play your move on the screen, unless you switch on "Play against people from the board".
 
@@ -17,18 +18,20 @@ It shows what happens now, the connection and the battery of the board:
 | Look of the text | Meaning |
 |---|---|
 | Green | Your move |
-| Blue | The board moves pieces. The Stop button is beside it |
+| Blue | The board moves pieces. The button Stop is beside it. After Stop, press Continue to go on |
 | Dark label | The app reads or sends your move |
-| No colour | Nothing to do: the opponent thinks, no game, or no connection |
+| No colour | Nothing to do: the opponent thinks, there is no game, or the app connects again by itself |
 | The whole line is red | There is a problem. The line gives its name |
 
-With a problem, a red window with large letters opens over the page. It says what to do, and which piece and which square. When the board can solve the problem itself, for example after a move that is not allowed, the window closes by itself. When you must do something, it stays until that is done. If it must put pieces back, the button Retry is in it.
+With a problem, a red window with large letters opens over the page. It says what to do, and which piece and which square. When the board can solve the problem itself, for example after a move that is not allowed, the window closes by itself. When you must do something, it stays until that is done. Some windows have a button, for example Retry: the board then puts the pieces back.
 
-Touch the window or its cross to close it. If the window had the button Retry, this button is then in the line at the top.
+Touch the window or its cross to close it. Touch the red line to open it again.
+
+You can think with a piece in your hand. After 3 seconds the line says "Finish your move", and only after about 10 seconds the window says that a piece is missing.
 
 ## Board and settings
 
-Touch the line at the top to open "Board and settings". It shows the real pieces with their batteries and has these settings:
+Touch the line at the top to open "Board and settings". (After you closed a red window, the first touch opens that window again.) It shows the real pieces with their batteries and has these settings:
 
 - **Language:** English or Spanish. "Automatic" uses the language of the device. chess.com follows.
 - **Play against people from the board:** off at first. Your moves on the board then also go to games against people. They cannot be undone, and chess.com could restrict your account, because it has not approved this app. In a game of other people the app never sends a move.
@@ -59,7 +62,10 @@ The app remembers your board. When it does not find this board, but another Ches
 
 ## When something fails
 
-- **A piece does not move:** the app tries three times, then lights the squares.
+- **"Board not found":** switch the board on and wait until its green light stays on. The app then connects by itself.
+- **"Bluetooth is off" or "Location is off":** switch it on in the Android settings.
+- **"chess.com does not answer":** press "Reload the page" in the window.
+- **A piece does not move:** the app tries up to three times. Then the window says what to do, and the board lights the squares.
 - **"Stands on the edge" or "is too close":** the board refuses all motions while a captured piece stands in a bad place. Move the piece to the place that the text names. The app then tries again by itself.
-- **Red line "chess.com has changed":** the app needs a repair, see [development](development.md#when-chesscom-changes).
+- **"chess.com has changed":** the board cannot follow the game until the app gets a repair, see [development](development.md#when-chesscom-changes). You can still play on the screen.
 - **Any other case:** use Menu, "Send a problem report". Read [what the report holds](privacy.md#the-problem-report) before you attach it to a public issue.

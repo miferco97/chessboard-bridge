@@ -24,9 +24,9 @@ import android.os.SystemClock
 import androidx.core.location.LocationManagerCompat
 import app.chessboardbridge.core.BoardDriver
 import app.chessboardbridge.core.Journal
+import app.chessboardbridge.core.Loss
 import app.chessboardbridge.core.MoveProtocol
 import app.chessboardbridge.core.Radio
-import app.chessboardbridge.core.Text
 import java.util.UUID
 
 /** A radio that reports to a [BoardDriver]. */
@@ -72,7 +72,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0)) {
                     BluetoothAdapter.STATE_ON -> driver.hurry(now)
-                    BluetoothAdapter.STATE_TURNING_OFF -> driver.onLost(Text("Bluetooth was turned off", "se ha apagado el Bluetooth"), now)
+                    BluetoothAdapter.STATE_TURNING_OFF -> driver.onLost(Loss.BLUETOOTH_OFF, "Bluetooth was turned off", now)
                 }
             }
         }, changes)
@@ -82,7 +82,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
         opened = false
         val known = settings.getString("address", null)
         when {
-            adapter?.isEnabled != true -> lose(OFF)
+            adapter?.isEnabled != true -> lose(Loss.BLUETOOTH_OFF, OFF)
             known != null && !scanNext -> connect(adapter.getRemoteDevice(known))
             else -> search(adapter)
         }
@@ -123,33 +123,28 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
     }
 
     /** Reports the loss later, because [BoardDriver] is still inside [open]. */
-    private fun lose(reason: Text) {
+    private fun lose(loss: Loss, detail: String) {
         // After a failed direct connection, search: Android often reaches a board only after it has seen it.
         if (!opened) scanNext = !scanNext
-        timer.post { driver.onLost(reason, now) }
+        timer.post { driver.onLost(loss, detail, now) }
     }
 
-    /** [failure] is for the user: the reason when this step takes too long. */
-    private fun limit(step: String, seconds: Long, failure: Text = SILENT) {
+    /** [loss]: the reason for the user when this step takes too long. */
+    private fun limit(step: String, seconds: Long, loss: Loss = Loss.SILENT) {
         journal.add("radio", step)
         timer.removeCallbacksAndMessages(null)
         timer.postDelayed({
             journal.add("radio", "no answer: $step")
             other?.let(onOther)
-            lose(failure)
+            lose(loss, "no answer: $step")
         }, seconds * 1000)
     }
 
     private fun search(adapter: BluetoothAdapter) {
-        val scanner = adapter.bluetoothLeScanner ?: return lose(OFF)
+        val scanner = adapter.bluetoothLeScanner ?: return lose(Loss.BLUETOOTH_OFF, OFF)
         // Android 11 and older then find nothing and give no error.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !LocationManagerCompat.isLocationEnabled(context.getSystemService(LocationManager::class.java))) {
-            return lose(
-                Text(
-                    "Location is off. Switch it on in the Android settings: Android needs it to find the board",
-                    "la ubicación está desactivada. Actívala en los ajustes de Android, que la necesita para encontrar el tablero",
-                ),
-            )
+            return lose(Loss.LOCATION_OFF, "Location is off")
         }
         val callback = object : ScanCallback() {
             override fun onScanResult(type: Int, result: ScanResult) {
@@ -160,7 +155,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
                 if (known != null && known != result.device.address) {
                     if (other == null) {
                         other = result.device.address
-                        limit("another board is near, wait for the last one", 5, Text("your board is not here, but another one is", "no aparece tu tablero, pero hay otro cerca"))
+                        limit("another board is near, wait for the last one", 5, Loss.NOT_FOUND)
                     }
                     return
                 }
@@ -171,12 +166,12 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
             }
 
             override fun onScanFailed(errorCode: Int) {
-                if (scan === this) lose(Text("Android refused the search (code $errorCode)", "Android no permite buscar el tablero (código $errorCode)"))
+                if (scan === this) lose(Loss.ANDROID, "Android refused the search (code $errorCode)")
             }
         }
         scan = callback
         other = null
-        limit("search for the board", 20, Text("board not found. Is it switched on?", "no se encuentra el tablero. ¿Está encendido?"))
+        limit("search for the board", 20, Loss.NOT_FOUND)
         scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
     }
 
@@ -186,16 +181,16 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
     }
 
     private fun connect(device: BluetoothDevice) {
-        limit("connect", 15)
+        limit("connect", 15, Loss.NOT_FOUND)
         gatt = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE, BluetoothDevice.PHY_LE_1M_MASK, events)
-        if (gatt == null) lose(Text("Android refused the connection", "Android no permite la conexión"))
+        if (gatt == null) lose(Loss.ANDROID, "Android refused the connection")
     }
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(source: BluetoothGatt, status: Int, state: Int) {
             if (source !== gatt) return
             if (state != BluetoothGatt.STATE_CONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
-                return lose(Text("the Bluetooth link ended (code $status)", "se ha perdido la conexión"))
+                return lose(Loss.ENDED, "the Bluetooth link ended (code $status)")
             }
             limit("agree the packet size", 8)
             if (!source.requestMtu(512)) discover(source)
@@ -210,13 +205,13 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
         override fun onServicesDiscovered(source: BluetoothGatt, status: Int) {
             if (source !== gatt || opened) return
             commands = find(source, MoveProtocol.COMMAND_SERVICE, MoveProtocol.COMMAND_WRITE)
-            if (commands == null) return lose(Text("this is not a Chessnut Move", "no es un Chessnut Move"))
+            if (commands == null) return lose(Loss.SILENT, "this is not a Chessnut Move")
             subscribe(source, MoveProtocol.POSITION_SERVICE, MoveProtocol.POSITION_NOTIFY)
         }
 
         override fun onDescriptorWrite(source: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
             if (source !== gatt || opened) return
-            if (status != BluetoothGatt.GATT_SUCCESS) return lose(Text("the board refused notifications (code $status)", "el tablero no responde"))
+            if (status != BluetoothGatt.GATT_SUCCESS) return lose(Loss.SILENT, "the board refused notifications (code $status)")
             if (descriptor.characteristic.uuid == UUID.fromString(MoveProtocol.POSITION_NOTIFY)) {
                 return subscribe(source, MoveProtocol.COMMAND_SERVICE, MoveProtocol.COMMAND_NOTIFY)
             }
@@ -248,7 +243,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
 
     private fun discover(source: BluetoothGatt) {
         limit("read the services", 10)
-        if (!source.discoverServices()) lose(Text("Android could not read the services", "el tablero no responde"))
+        if (!source.discoverServices()) lose(Loss.SILENT, "Android could not read the services")
     }
 
     private fun find(source: BluetoothGatt, service: String, item: String) =
@@ -257,7 +252,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
     private fun subscribe(source: BluetoothGatt, service: String, item: String) {
         limit("ask for notifications", 8)
         val target = find(source, service, item)
-        val descriptor = target?.getDescriptor(NOTIFICATIONS) ?: return lose(Text("this is not a Chessnut Move (no notifications)", "no es un Chessnut Move"))
+        val descriptor = target?.getDescriptor(NOTIFICATIONS) ?: return lose(Loss.SILENT, "this is not a Chessnut Move (no notifications)")
         val on = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         val started = source.setCharacteristicNotification(target, true) &&
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -269,12 +264,11 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
                     source.writeDescriptor(this)
                 }
             }
-        if (!started) lose(Text("Android could not ask for notifications", "el tablero no responde"))
+        if (!started) lose(Loss.SILENT, "Android could not ask for notifications")
     }
 
     private companion object {
-        val SILENT = Text("the board does not answer", "el tablero no responde")
-        val OFF = Text("Bluetooth is off", "el Bluetooth está apagado")
+        const val OFF = "Bluetooth is off"
         val POSITION: UUID = UUID.fromString(MoveProtocol.POSITION_NOTIFY)
         val NOTIFICATIONS: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }

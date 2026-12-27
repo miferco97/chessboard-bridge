@@ -73,6 +73,10 @@ data class Timing(
     val placesAgain: Long = 1_000,
     /** The board answers in 0.3 s. */
     val placesAnswer: Long = 1_000,
+    /** A player can think with a piece in the hand. After this time the app says that a piece is missing. */
+    val pieceMissing: Long = 10_000,
+    /** Time to read that a captured piece belongs off the squares, before the motors do it. */
+    val putAside: Long = 4_000,
 ) {
     val takeBack get() = moveDelay + moveRestore
 }
@@ -372,18 +376,20 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         val want = want
         val board = board
         when {
-            paused -> return show(Phase.PAUSED, Text("Stopped. Press Retry to continue.", "Parado. Pulsa Reintentar para continuar."))
+            paused -> return show(Phase.PAUSED, Text("Stopped", "Parado"))
             page == null -> return show(Phase.NO_PAGE, Text("Open a game on chess.com.", "Abre una partida en chess.com."))
-            now - pageSeenAt > timing.pageSilent -> return show(Phase.NO_PAGE, Text("The chess.com page does not answer. Reload it.", "La página de chess.com no responde. Vuelve a cargarla."))
+            now - pageSeenAt > timing.pageSilent -> return show(
+                Phase.NO_PAGE,
+                Text("Reload the page to go on.", "Recarga la página para seguir."),
+                headline = Text("chess.com does not answer", "chess.com no responde"),
+            )
             page.missing.isNotEmpty() ->
                 return show(
                     Phase.PAGE_CHANGED,
-                    page.missing.joinToString().let {
-                        Text(
-                            "This app needs an update ($it).",
-                            "Esta aplicación necesita una actualización ($it).",
-                        )
-                    },
+                    Text(
+                        "The board cannot follow the game until this app is updated. You can play on the screen.",
+                        "El tablero no puede seguir la partida hasta que se actualice esta aplicación. Puedes jugar en la pantalla.",
+                    ),
                     headline = Text("chess.com has changed", "chess.com ha cambiado"),
                 )
             page.mode == Mode.UNKNOWN -> return show(Phase.NO_GAME, Text("The board does not work with this page.", "El tablero no funciona con esta página."))
@@ -524,7 +530,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         val candidate = candidates[board] ?: ended?.let { candidates[finished(board, want, it)] }
         val pending = pending
         if (pending != null) {
-            if (now < pending.deadline) return show(Phase.SENDING, Text("Sending ${pending.move}", "Enviando ${pending.move}"))
+            if (now < pending.deadline) return show(Phase.SENDING, Text("Sending your move", "Enviando tu jugada"))
             // The page still shows the old position, so the move was not played.
             this.pending = null
             if (candidate?.move == pending.move) {
@@ -539,32 +545,29 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         if (candidate != null && candidate.move != refused) {
             if (!page.maySend) {
                 light(want.diff(board).associateWith { Light.BLUE })
-                return show(
-                    Phase.USER_MOVING,
-                    candidate.move.let { Text("Now play $it on the screen.", "Ahora juega $it en la pantalla.") },
-                )
+                return show(Phase.USER_MOVING, playOnScreen(candidate.move))
             }
             if (still < candidate.settle) return show(Phase.USER_MOVING, Text("Reading your move", "Leyendo tu jugada"))
             return play(candidate.move, 1, now)
         }
         val missing = want.pieceCount - board.pieceCount
-        if (missing < 0 && still < timing.takeBack && want.diff(board).all { want[it] == EMPTY }) {
-            return show(
-                Phase.USER_MOVING,
-                Text("Put the captured piece at the side, off the squares.", "Pon la pieza capturada a un lado, fuera de las casillas."),
-            )
+        if (missing < 0 && still < maxOf(timing.takeBack, timing.putAside) && want.diff(board).all { want[it] == EMPTY }) {
+            return show(Phase.USER_MOVING, Text("Captured piece: off the squares.", "Pieza capturada: fuera de las casillas."))
         }
         // A refused capture is complete, so nobody holds a piece.
-        if (missing > 0 && candidate == null && still < timing.takeBack) return show(Phase.USER_MOVING, Text("Reading your move", "Leyendo tu jugada"))
+        if (missing > 0 && candidate == null && still < timing.pieceMissing) {
+            val text = if (still < timing.takeBack) Text("Reading your move", "Leyendo tu jugada") else Text("Finish your move", "Termina tu jugada")
+            return show(Phase.USER_MOVING, text)
+        }
         light(want.diff(board).associateWith { Light.RED })
         if (missing > 0 && candidate == null) {
             // Somebody may hold the piece, so the motors stay still.
             return show(
                 Phase.WRONG,
-                describe(board, want).let {
+                describe(want, want.diff(board).filter { board[it] == EMPTY && want[it] != EMPTY }).let {
                     Text(
-                        "This is not a move yet. Missing: $it. Press Retry to put the pieces back.",
-                        "Esto aún no es una jugada. Falta: ${it.es}. Pulsa Reintentar para devolver las piezas a su sitio.",
+                        "${it.en.replaceFirstChar(Char::uppercase)}. Finish your move, or press Retry and the board puts the pieces back.",
+                        "${it.es.replaceFirstChar(Char::uppercase)}. Termina tu jugada o pulsa Reintentar, y el tablero devuelve las piezas.",
                     )
                 },
                 headline = Text("A piece is missing", "Falta una pieza"),
@@ -573,8 +576,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         if (now - maxOf(boardSince, wantSince, refusedAt) < timing.takeBack) {
             return show(
                 if (refused != null) Phase.REFUSED else Phase.WRONG,
-                refused?.let { Text("chess.com did not accept $it. The board puts the piece back.", "chess.com no ha aceptado $it. El tablero devuelve la pieza.") }
-                    ?: Text("The board puts the piece back.", "El tablero devuelve la pieza."),
+                Text("The board puts the piece back. Try again.", "El tablero devuelve la pieza. Prueba otra vez."),
                 headline = Text("Move not allowed", "Jugada no permitida").takeIf { refused == null } ?: Text("Move not accepted", "Jugada no aceptada"),
                 boardRepairs = true,
             )
@@ -588,7 +590,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         played = position?.play(move)?.placement
         pending = Pending(move, now + timing.playTimeout, attempt)
         output.play(move, attempt)
-        show(Phase.SENDING, Text("Sending $move", "Enviando $move"))
+        show(Phase.SENDING, Text("Sending your move", "Enviando tu jugada"))
     }
 
     private fun drive(board: Placement, want: Placement, now: Long) {
@@ -682,8 +684,10 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         output.status(status)
     }
 
-    private fun describe(board: Placement, want: Placement): Text {
-        val squares = board.diff(want)
+    private fun describe(board: Placement, want: Placement) = describe(want, board.diff(want))
+
+    /** What belongs on these [squares]. */
+    private fun describe(want: Placement, squares: List<Int>): Text {
         val more = squares.size - 6
         val list = squares.take(6).map { squareName(it) to if (want[it] == EMPTY) null else pieceName(want[it]) }
         return Text(

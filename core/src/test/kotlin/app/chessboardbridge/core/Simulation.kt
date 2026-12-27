@@ -66,7 +66,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
         val mine = ++connection
         world.after(if (reachable) 400 else 6_000) {
             if (mine != connection) return@after
-            if (!reachable) return@after driver.onLost(Text("board not found", ""), world.now)
+            if (!reachable) return@after driver.onLost(Loss.NOT_FOUND, "board not found", world.now)
             open = true
             reports = false
             driver.onOpened("simulated", world.now)
@@ -78,7 +78,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     fun drop() {
         if (!open) return
         close()
-        driver.onLost(Text("link lost", ""), world.now)
+        driver.onLost(Loss.ENDED, "link lost", world.now)
     }
 
     override fun write(data: ByteArray, withReply: Boolean): Boolean {

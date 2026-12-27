@@ -11,11 +11,11 @@ import androidx.core.content.ContextCompat
 import app.chessboardbridge.core.BoardDriver
 import app.chessboardbridge.core.EMPTY
 import app.chessboardbridge.core.Journal
+import app.chessboardbridge.core.Loss
 import app.chessboardbridge.core.MoveProtocol
 import app.chessboardbridge.core.PieceBattery
 import app.chessboardbridge.core.Placement
 import app.chessboardbridge.core.Spot
-import app.chessboardbridge.core.Text
 import app.chessboardbridge.core.spot
 import kotlin.math.roundToInt
 
@@ -30,6 +30,7 @@ class DemoRadio(context: Context, private val journal: Journal) : DrivenRadio {
     override lateinit var driver: BoardDriver
     private val handler = Handler(Looper.getMainLooper())
     private val now get() = SystemClock.elapsedRealtime()
+    private var away = false
     private var open = false
     private var moving = false
 
@@ -49,7 +50,9 @@ class DemoRadio(context: Context, private val journal: Journal) : DrivenRadio {
         journal.add("demo", order)
         val beside = pieces.indices.lastOrNull { pieces[it].spot.isBeside && pieces[it].name != "Q" }
         when (order) {
-            "drop" -> driver.onLost(Text("link lost", "conexión perdida"), now)
+            "drop" -> driver.onLost(Loss.ENDED, "link lost", now)
+            "away" -> { away = true; driver.onLost(Loss.ENDED, "switched off", now) }
+            "back" -> away = false
             "edge" -> beside?.let { pieces[it] = pieces[it].copy(x = 255, y = 0) }
             "good" -> pieces.indices.filter { pieces[it].y == 0 }.forEach(::park)
             else -> {
@@ -93,7 +96,11 @@ class DemoRadio(context: Context, private val journal: Journal) : DrivenRadio {
     }
 
     override fun open() {
-        handler.postDelayed({ open = true; driver.onOpened("simulated board", now) }, 1_200)
+        handler.postDelayed({
+            if (away) return@postDelayed driver.onLost(Loss.NOT_FOUND, "switched off", now)
+            open = true
+            driver.onOpened("simulated board", now)
+        }, 1_200)
     }
 
     override fun close() {

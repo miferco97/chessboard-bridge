@@ -26,12 +26,22 @@ private fun noun(piece: Char): Noun {
 /** For example "black bishop" and "alfil negro". */
 fun pieceName(piece: Char) = noun(piece).run { Text(en, es) }
 
+/** The user must play [move] on the screen, because the app may not send it. */
+internal fun playOnScreen(move: Move): Text {
+    val from = squareName(move.from)
+    val to = squareName(move.to)
+    val choice = move.promotion?.let(::noun)?.run {
+        Text(" and choose the ${en.substringAfter(' ')}", " y elige ${if (feminine) "la" else "el"} ${es.substringBefore(' ')}")
+    }
+    return Text("Now play $from to $to on the screen${choice?.en.orEmpty()}.", "Ahora juega de $from a $to en la pantalla${choice?.es.orEmpty()}.")
+}
+
 /** The texts of [Places]. Spanish needs the gender of the piece. */
 internal object PlaceTexts {
     fun missing(piece: Char) = noun(piece).run {
         Text(
-            "A $en is not on the board. Put it at the side, off the squares.",
-            "Falta ${if (feminine) "una" else "un"} $es en el tablero. Pon${if (feminine) "la" else "lo"} a un lado, fuera de las casillas.",
+            "A $en is missing. Put it on the strip beside the squares.",
+            "Falta ${if (feminine) "una" else "un"} $es. Pon${if (feminine) "la" else "lo"} en la franja lateral, junto a las casillas.",
         )
     }
 

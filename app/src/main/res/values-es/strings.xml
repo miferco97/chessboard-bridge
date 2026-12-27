@@ -3,6 +3,7 @@
     <string name="connect">Conectar</string>
     <string name="disconnect">Desconectar el tablero</string>
     <string name="retry">Reintentar</string>
+    <string name="go_on">Continuar</string>
     <string name="stop">Parar</string>
     <string name="menu">Menú</string>
     <string name="board">Tablero y ajustes</string>
@@ -46,6 +47,8 @@
     <string name="reload">Recargar la página</string>
     <string name="share">Enviar informe de un problema</string>
     <string name="channel">Mantiene la conexión con el tablero</string>
+    <string name="own_risk">Usas esta aplicación por tu cuenta y riesgo. chess.com no la ha aprobado y podría restringir tu cuenta.</string>
+    <string name="accept">Acepto</string>
     <string name="old_webview">Este dispositivo necesita una actualización: instala «Android System WebView» desde Play Store.</string>
     <string name="aged_webview">Algunos botones de chess.com no funcionan en este dispositivo; por ejemplo, el de abandonar la partida. Para arreglarlo, instala la actualización desde Play Store.</string>
     <string name="other_board">No aparece el tablero que usaste la última vez, pero hay otro Chessnut Move cerca. ¿Quieres usar este a partir de ahora?</string>

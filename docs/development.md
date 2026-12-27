@@ -31,7 +31,7 @@ This installs the debug version.
     ./dev demo      a simulated board for the virtual phone; "./dev demo off" ends it
 
 The virtual phone cannot reach the real board. With `./dev demo` the debug version has a simulated one. The release version does not contain it.
-`./dev demo e2e4` plays a move on it, `edge` puts a captured piece on the edge, `good` repairs that, and `drop` cuts the connection.
+`./dev demo e2e4` plays a move on it, `edge` puts a captured piece on the edge, `good` repairs that, `drop` cuts the connection, `away` switches the board off and `back` switches it on again.
 
 ## Structure
 
@@ -53,11 +53,11 @@ The virtual phone cannot reach the real board. With `./dev demo` the debug versi
 
 ## When chess.com changes
 
-The app then shows a red line "chess.com has changed". The text names the missing function. The log line `offers:` lists what the page has now. Repair `adapter.js`, then run `./dev test` and `./dev install`.
+The app then shows the problem "chess.com has changed". In the log, `missing=[...]` in the line `page:` names the missing functions, and the line `offers:` lists what the page has now. Repair `adapter.js`, then run `./dev test` and `./dev install`.
 
 ## When a piece does not move
 
-The app tries three times, then lights the squares. In the log, `nothing moved` means that the board refused the command, and `stopped part way` means a blocked piece.
+The app tries up to three times, then lights the squares. When a piece in a bad place is the reason, it names that piece after the first try. In the log, `nothing moved` means that the board refused the command, and `stopped part way` means a blocked piece.
 
 ## Pictures
 
