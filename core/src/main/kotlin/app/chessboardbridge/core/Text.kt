@@ -26,6 +26,36 @@ private fun noun(piece: Char): Noun {
 /** For example "black bishop" and "alfil negro". */
 fun pieceName(piece: Char) = noun(piece).run { Text(en, es) }
 
+/** Without the colour and with an article, for example "a rook" and "una torre". */
+private fun aPiece(piece: Char) = noun(piece).run { Text("a ${en.substringAfter(' ')}", "${if (feminine) "una" else "un"} ${es.substringBefore(' ')}") }
+
+private fun either(names: List<String>, or: String) = if (names.size < 2) names.joinToString() else names.dropLast(1).joinToString() + " $or " + names.last()
+
+/** A pawn on [square] stands for [piece], because the set has no further one. */
+internal fun standsFor(square: Int, piece: Char) = aPiece(piece).let {
+    Text("The pawn on ${squareName(square)} is ${it.en}.", "El peón de ${squareName(square)} es ${it.es}.")
+}
+
+/** The pawn stands on the last rank. [pieces]: the new pieces that the set still has. */
+internal fun choosePiece(square: String, pieces: String): Text {
+    val names = pieces.map(::aPiece)
+    val replace = Text(
+        "Replace the pawn on $square with ${either(names.map { it.en }, "or")}.",
+        "Cambia el peón de $square por ${either(names.map { it.es }, "o")}.",
+    )
+    return when (pieces.length) {
+        0 -> Text(
+            "Play this move on the screen and choose the piece there. The pawn stays on $square and counts as that piece.",
+            "Haz esta jugada en la pantalla y elige allí la pieza. El peón se queda en $square y cuenta como esa pieza.",
+        )
+        4 -> Text("${replace.en} If you do not have the piece, play this move on the screen.", "${replace.es} Si no tienes la pieza, haz esta jugada en la pantalla.")
+        else -> Text(
+            "${replace.en} For another piece, play this move on the screen: the pawn stays and counts as that piece.",
+            "${replace.es} Para otra pieza, haz esta jugada en la pantalla: el peón se queda y cuenta como esa pieza.",
+        )
+    }
+}
+
 /** The user must play [move] on the screen, because the app may not send it. */
 internal fun playOnScreen(move: Move): Text {
     val from = squareName(move.from)

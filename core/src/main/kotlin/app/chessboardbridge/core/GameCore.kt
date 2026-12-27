@@ -93,6 +93,7 @@ data class Timing(
  *   The board sends no position while it moves, so the first answers show that it has finished.
  * - The motors do not start while a person moves the pieces, and stop when a person moves one.
  *   A clear move of the user is sent then, and the motors finish the reply of the opponent after it.
+ * - The set has no third rook. A promoted pawn then stays and stands for the piece, see [Shown].
  * - The board may stand either way round. The view follows the pieces, unless the user wants [matchScreen].
  */
 class GameCore(private val output: Output, timing: Timing = Timing()) {
@@ -134,7 +135,9 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     private var linkReady = false
     private var page: Page? = null
     private var pageSeenAt = 0L
-    private var position: Position? = null
+    private var shown: Shown? = null
+    /** The last position that board and page had both. After the page has loaded again, the same pawns stand for other pieces. */
+    private var stood: Shown? = null
     private var candidates: Map<Placement, Candidate> = emptyMap()
 
     private var raw: Placement? = null
@@ -258,16 +261,16 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
                 solvedAt = now
                 nextAsked = false
             }
-            if (position == null) loadedAt = now
-            if (position == null || before?.flipped != next.flipped) checkView = true
-            val previous = position
-            position = next.fen?.takeIf { usable }?.let(Position::fromFen)
+            if (shown == null) loadedAt = now
+            if (shown == null || before?.flipped != next.flipped) checkView = true
+            val previous = shown
+            val position = next.fen?.takeIf { usable }?.let(Position::fromFen)
+            val oneMove = position?.let { previous?.follow(it) }
+            shown = position?.let { oneMove ?: stood?.follow(it) ?: Shown.of(it, raw) }
+            if (shown?.placement != want) wantSettle = if (oneMove != null) timing.pageSettle else timing.newPosition
+            if (shown?.standIns.orEmpty() != previous?.standIns.orEmpty()) output.journal("pawns for other pieces: ${shown?.let(::standIns) ?: "none"}")
             candidates = findCandidates(next)
-            if (position?.placement != want) {
-                val oneMove = previous?.run { legalMoves().any { play(it).placement == position?.placement } } ?: false
-                wantSettle = if (oneMove) timing.pageSettle else timing.newPosition
-            }
-            changeWant(position?.placement, now)
+            changeWant(shown?.placement, now)
             updateTurn(now)
         }
         step(now)
@@ -275,7 +278,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     fun onPageGone(now: Long) {
         page = null
-        position = null
+        shown = null
         candidates = emptyMap()
         changeWant(null, now)
         step(now)
@@ -508,6 +511,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     private fun inSync(page: Page, want: Placement, now: Long) {
         armed = view(want)
+        stood = shown
         ended = null
         attempts = 0
         asked = false
@@ -521,11 +525,17 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             problem != null -> show(Phase.BAD_PLACE, problem.text, headline = Text("A piece is in a bad place", "Hay una pieza mal colocada"))
             page.mode == Mode.PEOPLE && page.userIsWhite == null ->
                 show(Phase.IN_SYNC, Text("Waiting for your game to start", "Esperando a que empiece tu partida"))
-            candidates.isEmpty() -> show(Phase.IN_SYNC, Text("Waiting for the opponent", "Esperando al rival"))
-            page.maySend -> show(Phase.IN_SYNC, Text("Your move", "Te toca"), yourTurn = true)
-            else -> show(Phase.IN_SYNC, Text("Your move. Play it on the screen.", "Te toca. Juega en la pantalla."), yourTurn = true)
+            candidates.isEmpty() -> show(Phase.IN_SYNC, withStandIns(Text("Waiting for the opponent", "Esperando al rival")))
+            page.maySend -> show(Phase.IN_SYNC, withStandIns(Text("Your move", "Te toca")), yourTurn = true)
+            else -> show(Phase.IN_SYNC, withStandIns(Text("Your move. Play it on the screen.", "Te toca. Juega en la pantalla.")), yourTurn = true)
         }
     }
+
+    private fun standIns(shown: Shown) = shown.standIns.takeIf { it.isNotEmpty() }?.sorted()?.map { standsFor(it, shown.position.placement[it]) }
+        ?.let { all -> Text(all.joinToString(" ") { it.en }, all.joinToString(" ") { it.es }) }
+
+    /** The player must not forget which pawn is a rook now. */
+    private fun withStandIns(text: Text) = shown?.let(::standIns)?.let { Text("${text.en.trimEnd('.')}. ${it.en}", "${text.es.trimEnd('.')}. ${it.es}") } ?: text
 
     private fun userMoves(page: Page, board: Placement, want: Placement, now: Long) {
         val candidate = candidates[board] ?: ended?.let { candidates[finished(board, want, it)] }
@@ -550,10 +560,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             if (still < timing.takeBack) return show(Phase.USER_MOVING, Text("Put the piece you want on $square", "Pon en $square la pieza que quieras"))
             return show(
                 Phase.USER_MOVING,
-                Text(
-                    "Replace the pawn on $square with a queen, a rook, a bishop or a knight. If you do not have the piece, play this move on the screen.",
-                    "Cambia el peón de $square por una dama, una torre, un alfil o un caballo. Si no tienes la pieza, haz esta jugada en la pantalla.",
-                ),
+                choosePiece(square, shown?.choices(candidate.move).orEmpty()),
                 headline = Text("Choose the new piece", "Elige la pieza nueva"),
             )
         }
@@ -592,7 +599,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         if (now - maxOf(boardSince, wantSince, refusedAt) < timing.takeBack) {
             val back = if (missing > 0) Text("The board puts the pieces back. Try again.", "El tablero devuelve las piezas. Prueba otra vez.")
             else Text("The board puts the piece back. Try again.", "El tablero devuelve la pieza. Prueba otra vez.")
-            val check = refused == null && candidates.isNotEmpty() && position?.inCheck == true
+            val check = refused == null && candidates.isNotEmpty() && shown?.position?.inCheck == true
             return show(
                 if (refused != null) Phase.REFUSED else Phase.WRONG,
                 if (check) Text("You are in check. ${back.en}", "Estás en jaque. ${back.es}") else back,
@@ -606,7 +613,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     private fun play(move: Move, attempt: Int, now: Long) {
         output.journal("play $move, attempt $attempt")
-        played = position?.play(move)?.placement
+        played = shown?.play(move)?.placement
         pending = Pending(move, now + timing.playTimeout, attempt)
         output.play(move, attempt)
         show(Phase.SENDING, Text("Sending your move", "Enviando tu jugada"))
@@ -652,23 +659,27 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     /** All board positions that mean "the user made this move". */
     private fun findCandidates(page: Page): Map<Placement, Candidate> {
-        val position = position ?: return emptyMap()
+        val shown = shown ?: return emptyMap()
+        val position = shown.position
         // Without a colour it is a game of other people, or none yet.
         if (page.mode == Mode.PEOPLE && page.userIsWhite == null) return emptyMap()
         val bothSides = page.mode == Mode.ANALYSIS || page.mode == Mode.LESSON
         val userIsWhite = page.userIsWhite ?: !page.flipped
         if (page.over || !bothSides && position.whiteToMove != userIsWhite) return emptyMap()
         val moves = position.legalMoves()
+        val results = moves.map(shown::play)
         val castlingRooks = moves.filter(position::isCastling).map(position::castlingRook).toSet()
         val found = HashMap<Placement, Candidate>()
-        for (move in moves) {
+        for ((move, result) in moves.zip(results)) {
+            // The pawn stays on the last rank, so only the screen can tell the new piece.
+            if (move.promotion != null && move.to in result.standIns) continue
             val maybeCastling = move.from to move.to in castlingRooks
-            found[position.play(move).placement] =
+            found[result.placement] =
                 Candidate(move, if (maybeCastling) maxOf(timing.settleMaybeCastling, timing.moveDelay) else timing.moveDelay)
         }
         // Unfinished by hand, but clear. The motors complete it after the page accepts the move.
-        for (move in moves) {
-            val after = position.play(move).placement.cells.toCharArray()
+        for ((move, result) in moves.zip(results)) {
+            val after = result.placement.cells.toCharArray()
             when {
                 position.isCastling(move) -> {
                     val (rookFrom, rookTo) = position.castlingRook(move)
@@ -677,16 +688,16 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
                 }
                 position.isEnPassant(move) -> {
                     val captured = position.capturedByEnPassant(move)
-                    after[captured] = position.placement[captured]
+                    after[captured] = shown.placement[captured]
                 }
                 // The new piece is there, and the pawn too.
-                move.promotion != null -> after[move.from] = position.placement[move.from]
+                move.promotion != null -> after[move.from] = shown.placement[move.from]
                 else -> continue
             }
-            found.putIfAbsent(Placement(String(after)), Candidate(move, maxOf(timing.settleUnfinished, timing.moveDelay)))
+            if (move.to !in result.standIns) found.putIfAbsent(Placement(String(after)), Candidate(move, maxOf(timing.settleUnfinished, timing.moveDelay)))
             if (move.promotion != null) {
                 after[move.from] = EMPTY
-                after[move.to] = position.placement[move.from]
+                after[move.to] = shown.placement[move.from]
                 found.putIfAbsent(Placement(String(after)), Candidate(move, 0, choose = true))
             }
         }

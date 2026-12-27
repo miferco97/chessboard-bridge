@@ -52,7 +52,7 @@ The app remembers your board. When it does not find this board, but another Ches
 ## Moves that need care
 
 - **Castling:** move the king first, then the rook. The castling of Chess960 is not recognised.
-- **Promotion:** put the new piece on the last rank instead of the pawn: a queen, a rook, a bishop or a knight. While the pawn stands there, the app sends nothing and waits. The board has a spare queen of each colour. For another piece you need one that is off the squares. If you do not have it, play the move on the screen.
+- **Promotion:** put the new piece on the last rank instead of the pawn: a queen, a rook, a bishop or a knight. While the pawn stands there, the app sends nothing and waits. The board has a spare queen of each colour. For another piece you need one that is off the squares. If there is none, for example for a third rook, play the move on the screen. The pawn then stays and stands for the new piece: move it like a rook. The line at the top says which pawn it is. When a real rook is captured, the board puts it there instead of the pawn. The same happens when your opponent promotes.
 - **A move while the motors work:** the motors stop when you move a piece. If your move is clear, the app sends it, and the motors finish afterwards.
 - **A piece that the motors have just put down:** if you touch it before the app has seen it there, the motors put it back. Then play the move again.
 
