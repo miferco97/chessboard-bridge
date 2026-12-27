@@ -39,6 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
@@ -104,10 +105,10 @@ class AppTest {
         assertTrue(app.bridge.matchScreen)
         assertTrue(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("matchScreen", false))
         assertTrue(page().view.findViewById<Switch>(R.id.match).isChecked)
-        assertEquals("off until the user wants it", false, app.bridge.playPeople)
-        page().run { view.findViewById<Switch>(R.id.people).isChecked = true; save() }
-        assertTrue(app.bridge.playPeople && page().view.findViewById<Switch>(R.id.people).isChecked)
-        assertTrue(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("playPeople", false))
+        assertEquals("on until the user switches it off", true, app.bridge.playPeople && page().view.findViewById<Switch>(R.id.people).isChecked)
+        page().run { view.findViewById<Switch>(R.id.people).isChecked = false; save() }
+        assertEquals(false, app.bridge.playPeople || page().view.findViewById<Switch>(R.id.people).isChecked)
+        assertEquals(false, app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("playPeople", true))
         assertEquals("off until the user wants it", false, app.bridge.nextPuzzle)
         page().run { view.findViewById<Switch>(R.id.puzzle).isChecked = true; save() }
         assertTrue(app.bridge.nextPuzzle && page().view.findViewById<Switch>(R.id.puzzle).isChecked)
@@ -115,7 +116,7 @@ class AppTest {
         page().view.findViewById<Button>(R.id.defaults).performClick()
         assertEquals(800L to 2_000L, app.bridge.timing.run { moveDelay to moveRestore })
         assertEquals(false, app.bridge.matchScreen)
-        assertEquals(false, app.bridge.playPeople)
+        assertEquals(true, app.bridge.playPeople)
         assertEquals(false, app.bridge.nextPuzzle)
     }
 
@@ -217,16 +218,91 @@ class AppTest {
 
     @Test fun riskIsAcceptedOnceAtTheFirstStart() {
         /** The notice after a start, or null. The simulated WebView can bring another dialog. */
-        fun notice(): android.app.AlertDialog? {
+        fun notice(): android.app.Dialog? {
             ShadowDialog.reset()
             Robolectric.buildActivity(MainActivity::class.java).setup()
-            return ShadowDialog.getShownDialogs().filterIsInstance<android.app.AlertDialog>()
-                .firstOrNull { "own risk" in it.findViewById<TextView>(android.R.id.message).text }
+            return ShadowDialog.getShownDialogs().firstOrNull { it.findViewById<View>(R.id.ownRisk) != null }
         }
         notice()!!.dismiss()
-        notice()!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        notice()!!.findViewById<View>(R.id.accept).performClick()
         pass(100)
         assertEquals(null, notice())
+    }
+
+    @Test fun gamesAgainstPeopleAreExplainedUntilTheUserAccepts() {
+        fun notices() = ShadowDialog.getShownDialogs().filter { it.isShowing && it.findViewById<View>(R.id.peopleTitle) != null }
+        fun open(mode: Mode) { app.bridge.onPage(Page(mode, "$start w KQkq - 0 1"), app.now); pass(100) }
+        fun start() = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        ShadowDialog.reset()
+        val activity = start()
+        open(Mode.PEOPLE)
+        assertEquals("one window at a time", 0, notices().size)
+        ShadowDialog.getShownDialogs().first { it.findViewById<View>(R.id.ownRisk) != null }.findViewById<View>(R.id.accept).performClick()
+        open(Mode.BOT)
+        assertEquals(0, notices().size)
+        app.bridge.playPeople = false
+        open(Mode.PEOPLE)
+        assertEquals("the board does not play there", 0, notices().size)
+        app.bridge.playPeople = true
+        open(Mode.BOT)
+        open(Mode.PEOPLE)
+        activity.onConfigurationChanged(activity.resources.configuration)
+        open(Mode.UNKNOWN)
+        open(Mode.PEOPLE)
+        assertEquals("only one, also after turning the screen", 1, notices().size)
+        notices().single().findViewById<View>(R.id.accept).performClick()
+        repeat(2) { open(Mode.BOT); open(Mode.PEOPLE) }
+        assertEquals("not again after the user accepted", 0, notices().size)
+        start()
+        open(Mode.BOT)
+        open(Mode.PEOPLE)
+        assertEquals("and not after a new start", 0, notices().size)
+    }
+
+    @Test @Config(qualifiers = "w1280dp-h800dp-land") fun markIsOnTheFreeLineAndNotOnAProblem() {
+        allow()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_OFF)
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val mark = activity.findViewById<View>(R.id.mark)
+        assertTrue("a tablet has space for the name", mark.alpha > 0 && activity.findViewById<View>(R.id.markName).isShown)
+        activity.findViewById<Button>(R.id.action).performClick()
+        pass(300)
+        assertEquals("Bluetooth is off", activity.findViewById<TextView>(R.id.status).text.toString())
+        assertEquals(0f, mark.alpha)
+    }
+
+    /** Needs the real width of the letters. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(qualifiers = "w384dp-h800dp-port") fun markGivesWayToATextOnAPhone() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        assertEquals("Open a game on chess.com.", activity.findViewById<TextView>(R.id.status).text.toString())
+        assertEquals(0f, activity.findViewById<View>(R.id.mark).alpha)
+        activity.findViewById<TextView>(R.id.status).text = "Hi"
+        pass(100)
+        assertTrue(activity.findViewById<View>(R.id.mark).alpha > 0)
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.markName).visibility)
+    }
+
+    /** Needs the real width of the letters. */
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @Config(qualifiers = "w384dp-h800dp-port") fun weakPiecesShowOnlyInWholeWords() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val details = activity.findViewById<TextView>(R.id.details)
+        details.visibility = View.VISIBLE
+        details.text = "3 pieces have a low battery"
+        activity.findViewById<View>(R.id.action).visibility = View.GONE
+        for ((status, seen) in listOf("Hi" to 1f, "Waiting for your game to start" to 0f, "Your move" to 1f)) {
+            activity.findViewById<TextView>(R.id.status).text = status
+            pass(100)
+            assertEquals(status, seen, details.alpha)
+        }
+    }
+
+    @Test @Config(qualifiers = "w384dp-h800dp-port") fun largestLettersPutTheButtonBelowTheText() {
+        fun parent() = (Robolectric.buildActivity(MainActivity::class.java).setup().get().findViewById<View>(R.id.action).parent as View).id
+        assertEquals(R.id.line, parent())
+        RuntimeEnvironment.setFontScale(2f)
+        assertEquals(R.id.texts, parent())
     }
 
     @Test fun refusedPermissionIsExplained() {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Title and status in one row. A phone has them in two, see layout/board_head.xml. -->
+<!-- Title and status in one row. A narrower screen has them in two, see layout/board_head.xml. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"

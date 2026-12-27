@@ -71,6 +71,12 @@ class Position private constructor(
         king < 0 || !attacked(after, king, byWhite = !whiteToMove)
     }
 
+    /** The king of the side to move is attacked. */
+    val inCheck: Boolean get() {
+        val king = cells.indexOf(if (whiteToMove) 'K' else 'k')
+        return king >= 0 && attacked(cells, king, byWhite = !whiteToMove)
+    }
+
     fun play(move: Move): Position {
         val next = cells.toCharArray()
         val piece = next[move.from]

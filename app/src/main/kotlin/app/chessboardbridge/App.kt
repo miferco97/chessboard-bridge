@@ -58,7 +58,7 @@ class App : Application() {
         )
         bridge = Bridge(radio, page, log, timing = saved) { onScreen?.invoke(it) }
         logTiming()
-        bridge.playPeople = settings.getBoolean("playPeople", false)
+        bridge.playPeople = settings.getBoolean("playPeople", true)
         bridge.nextPuzzle = settings.getBoolean("nextPuzzle", false)
         if (settings.getBoolean("matchScreen", false)) bridge.orient(true, settings.getBoolean("otherSide", false), now)
         radio.driver = bridge.driver

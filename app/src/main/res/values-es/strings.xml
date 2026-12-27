@@ -9,8 +9,8 @@
     <string name="board">Tablero y ajustes</string>
     <string name="defaults">Restablecer estos ajustes</string>
     <string name="close">Cerrar</string>
-    <string name="percent">%1$d %%</string>
-    <string name="charging">%1$d %%, cargando</string>
+    <string name="percent">%1$d\u00A0%%</string>
+    <string name="charging">%1$d\u00A0%%, cargando</string>
     <string name="battery_spoken">Batería del tablero: %1$d %%</string>
     <string name="charging_spoken">Batería del tablero: %1$d %%, cargando</string>
     <string name="link_spoken">Tablero: %1$s</string>
@@ -28,7 +28,7 @@
     <string name="weakest_piece">Pieza con menos batería</string>
     <string name="firmware">Versión del tablero</string>
     <string name="unknown">Sin datos</string>
-    <string name="piece_battery">%1$s, %2$d %%</string>
+    <string name="piece_battery">%1$s, %2$d\u00A0%%</string>
     <string name="on_square">%1$s en %2$s</string>
     <string name="in_strip">%1$s junto a %2$s, fuera de las casillas</string>
     <string name="rings">El anillo de cada pieza indica su batería. Toca una pieza para ver cuánta le queda.</string>
@@ -47,7 +47,10 @@
     <string name="reload">Recargar la página</string>
     <string name="share">Enviar informe de un problema</string>
     <string name="channel">Mantiene la conexión con el tablero</string>
+    <string name="app_version">Versión %s</string>
     <string name="own_risk">Usas esta aplicación por tu cuenta y riesgo. chess.com no la ha aprobado y podría restringir tu cuenta.</string>
+    <string name="people_title">Partidas contra personas</string>
+    <string name="people_notice">En las partidas contra personas, tus jugadas en el tablero se envían a chess.com y no se pueden deshacer.\n\nSi quieres desactivarlo, ve a «Tablero y ajustes» (toca la línea de arriba) y apaga «Jugar contra personas desde el tablero».</string>
     <string name="accept">Acepto</string>
     <string name="old_webview">Este dispositivo necesita una actualización: instala «Android System WebView» desde Play Store.</string>
     <string name="aged_webview">Algunos botones de chess.com no funcionan en este dispositivo; por ejemplo, el de abandonar la partida. Para arreglarlo, instala la actualización desde Play Store.</string>

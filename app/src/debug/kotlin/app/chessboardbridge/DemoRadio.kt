@@ -23,7 +23,7 @@ import kotlin.math.roundToInt
  * A simulated Chessnut Move for the emulator, which has no Bluetooth board. It behaves as the real one was measured:
  * silent while it moves, captured pieces in the strips, no motion while a piece stands in a bad place.
  *
- * `./dev demo e2e4` moves a piece by hand. Other words: `edge` puts a captured piece on the front edge,
+ * `./dev demo e2e4` moves a piece by hand, `a7a8n` promotes to a knight. Other words: `edge` puts a captured piece on the front edge,
  * `good` takes it away from there, `drop` ends the link.
  */
 class DemoRadio(context: Context, private val journal: Journal) : DrivenRadio {
@@ -56,10 +56,17 @@ class DemoRadio(context: Context, private val journal: Journal) : DrivenRadio {
             "edge" -> beside?.let { pieces[it] = pieces[it].copy(x = 255, y = 0) }
             "good" -> pieces.indices.filter { pieces[it].y == 0 }.forEach(::park)
             else -> {
-                val (from, to) = order.chunked(2).map { (it[0] - 'a') + 8 * ('8' - it[1]) }
+                val (from, to) = order.take(4).chunked(2).map { (it[0] - 'a') + 8 * ('8' - it[1]) }
                 val mover = at(from) ?: return
                 at(to)?.let(::park)
                 put(mover, Spot.of(to))
+                // "a7a8n": the hand puts another piece on the square instead of the pawn.
+                order.getOrNull(4)?.let { kind ->
+                    val name = if (pieces[mover].name[0].isUpperCase()) kind.uppercaseChar() else kind
+                    val other = pieces.indices.firstOrNull { pieces[it].spot.isBeside && pieces[it].name[0] == name } ?: return@let
+                    park(mover)
+                    put(other, Spot.of(to))
+                }
             }
         }
         report()

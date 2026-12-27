@@ -20,7 +20,7 @@
         android:layout_marginStart="8dp"
         android:accessibilityLiveRegion="polite"
         android:fontFamily="sans-serif-medium"
-        android:maxLines="6"
+        android:maxLines="12"
         android:paddingVertical="4dp"
         android:textColor="@color/text"
         android:textSize="@dimen/text_status" />

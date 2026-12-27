@@ -2,6 +2,8 @@
 
 [Back to the README](../README.md)
 
+The app works only with the Chessnut Move. It is tested with the firmware `ChessMove_1.0.39`; "Board and settings" shows the version of your board.
+
 ## Start
 
 1. Switch the board on and wait for the solid green light (about 30 s). Close other apps that use the board.
@@ -9,7 +11,7 @@
 3. Log in to chess.com with your password. Google does not allow its login inside apps.
 4. Press Connect. Start a bot game on chess.com.
 
-In bot games, puzzles, lessons and analysis the app plays your board moves on the page. In a game against a person it only follows the position, and you play your move on the screen, unless you switch on "Play against people from the board".
+The app plays your board moves on the page: in bot games, puzzles, lessons, analysis and games against people. If you switch off "Play against people from the board", it only follows a game against a person, and you play your move on the screen. A notice says this before your first game against a person, until you press "I accept".
 
 ## The line at the top
 
@@ -34,7 +36,7 @@ You can think with a piece in your hand. After 3 seconds the line says "Finish y
 Touch the line at the top to open "Board and settings". (After you closed a red window, the first touch opens that window again.) It shows the real pieces with their batteries and has these settings:
 
 - **Language:** English or Spanish. "Automatic" uses the language of the device. chess.com follows.
-- **Play against people from the board:** off at first. Your moves on the board then also go to games against people. They cannot be undone, and chess.com could restrict your account, because it has not approved this app. In a game of other people the app never sends a move.
+- **Play against people from the board:** on at first. Your moves on the board also go to games against people. They cannot be undone, and chess.com could restrict your account, because it has not approved this app. In a game of other people the app never sends a move.
 - **Go on to the next puzzle:** off at first. The next puzzle comes 2 seconds after you solve one. After a mistake or a shown solution the puzzle stays.
 - **Keep my pieces on my side:** off at first. The motors turn all pieces around when you play Black. Without it, the app follows the pieces as they stand. "Turn the board" turns them once.
 - **Two waiting times.** The first values are those of the Chessnut Next app: 0.8 s before a move is sent, and 2 s more before a wrong move is taken back.
@@ -50,7 +52,7 @@ The app remembers your board. When it does not find this board, but another Ches
 ## Moves that need care
 
 - **Castling:** move the king first, then the rook. The castling of Chess960 is not recognised.
-- **Promotion:** a pawn that stands on the last rank for 1.5 s becomes a queen. For another piece, put that piece on the square instead of the pawn.
+- **Promotion:** put the new piece on the last rank instead of the pawn: a queen, a rook, a bishop or a knight. While the pawn stands there, the app sends nothing and waits. The board has a spare queen of each colour. For another piece you need one that is off the squares. If you do not have it, play the move on the screen.
 - **A move while the motors work:** the motors stop when you move a piece. If your move is clear, the app sends it, and the motors finish afterwards.
 - **A piece that the motors have just put down:** if you touch it before the app has seen it there, the motors put it back. Then play the move again.
 

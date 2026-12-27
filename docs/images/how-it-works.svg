@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 346" width="960" height="346" role="img" aria-label="How Chessboard Bridge works">
 <rect width="960" height="346" rx="16" fill="#2A2320"/>
-<text x="140" y="46" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#F7F1E8" text-anchor="middle">Your board</text>
+<text x="140" y="46" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#F7F1E8" text-anchor="middle">Chessnut Move</text>
 <text x="480" y="46" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#F7F1E8" text-anchor="middle">Chessboard Bridge</text>
 <text x="820" y="46" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#F7F1E8" text-anchor="middle">chess.com</text>
 <rect x="60" y="66" width="40" height="40" fill="#DFC498"/>

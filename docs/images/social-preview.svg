@@ -39,5 +39,5 @@
 <text x="80" y="380" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#EBD5AC" text-anchor="start">Move a real piece on your board.</text>
 <text x="80" y="422" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="31" font-weight="400" fill="#EBD5AC" text-anchor="start">The app plays it on the chess.com page.</text>
 <text x="80" y="500" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#C6B8A8" text-anchor="start">No chess engine. No hints. You make every move by hand.</text>
-<text x="80" y="534" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#C6B8A8" text-anchor="start">Unofficial Android app. Works with the Chessnut Move board.</text>
+<text x="80" y="534" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="23" font-weight="400" fill="#C6B8A8" text-anchor="start">Unofficial Android app, only for the Chessnut Move board.</text>
 </svg>

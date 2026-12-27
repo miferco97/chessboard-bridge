@@ -20,7 +20,8 @@ class Notice {
             seen = headline
             seenAt = now
         }
-        val repairing = shown?.boardRepairs == true && (status.phase == Phase.MOVING || now - openedAt < READING)
+        // After Stop the board repairs nothing.
+        val repairing = shown?.boardRepairs == true && status.phase != Phase.PAUSED && (status.phase == Phase.MOVING || now - openedAt < READING)
         when {
             headline == null -> {
                 if (!repairing) shown = null

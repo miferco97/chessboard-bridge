@@ -307,6 +307,17 @@ class Table(
 
     fun move(text: String) = page.position.legalMoves().first { it.toString() == text }
 
+    /** The steps of a hand that captures a piece against the rules, or null. */
+    fun illegalCapture(): Array<Placement>? {
+        val here = page.placement
+        fun mine(square: Int) = here[square] != EMPTY && here[square].isUpperCase() == page.position.whiteToMove
+        val from = here.cells.indices.filter { mine(it) }.random(random)
+        val to = here.cells.indices.filter { here[it] != EMPTY && !mine(it) && here[it].lowercaseChar() != 'k' }.randomOrNull(random) ?: return null
+        if (page.position.legalMoves().any { it.from == from && it.to == to }) return null
+        val lifted = without(here, from)
+        return arrayOf(lifted, without(lifted, to), Placement(lifted.cells.replaceRange(to, to + 1, here[from].toString())))
+    }
+
     /** Lifts the piece, removes a captured piece, and puts the piece down. */
     fun userPlays(move: Move, complete: Boolean = true) {
         val before = page.position
@@ -317,8 +328,18 @@ class Table(
                 val (rookFrom, rookTo) = before.castlingRook(move)
                 Placement(after.cells.toCharArray().also { it[rookFrom] = it[rookTo]; it[rookTo] = EMPTY }.concatToString())
             }
-            move.promotion != null ->
-                Placement(after.cells.toCharArray().also { it[move.to] = before.placement[move.from] }.concatToString())
+            move.promotion != null && random.nextBoolean() -> {
+                // The pawn first, and then the new piece in its place.
+                val pawn = Placement(after.cells.replaceRange(move.to, move.to + 1, before.placement[move.from].toString()))
+                byHand(lifted, without(lifted, move.to), pawn)
+                run(random.nextLong(0, 2_500))
+                return byHand(without(pawn, move.to), after)
+            }
+            move.promotion != null -> {
+                // The new piece first. The pawn stays.
+                val both = Placement(after.cells.replaceRange(move.from, move.from + 1, before.placement[move.from].toString()))
+                return byHand(without(before.placement, move.to), both)
+            }
             else -> after
         }
         byHand(lifted, without(lifted, move.to), after)

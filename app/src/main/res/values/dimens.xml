@@ -22,4 +22,6 @@
     <dimen name="page_piece">15sp</dimen>
     <dimen name="page_small">13sp</dimen>
     <dimen name="page_value">17sp</dimen>
+    <dimen name="icon_mark">22dp</dimen>
+    <dimen name="icon_brand">76dp</dimen>
 </resources>

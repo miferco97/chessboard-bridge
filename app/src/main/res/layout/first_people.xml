@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown on the way to the first game against a person, until the user accepts it. With large letters the text scrolls, and the button stays. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="20dp">
+
+    <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_weight="1" android:fadeScrollbars="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+            <TextView
+                android:id="@+id/peopleTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/people_title"
+                android:textColor="@color/text"
+                android:textSize="@dimen/page_title" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/people_notice"
+                android:textColor="@color/text"
+                android:textSize="@dimen/notice_text" />
+        </LinearLayout>
+    </ScrollView>
+
+    <Button
+        android:id="@+id/accept"
+        style="@style/Action"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/notice_button_height"
+        android:layout_marginTop="16dp"
+        android:backgroundTint="@color/maple"
+        android:text="@string/accept"
+        android:textColor="@color/chrome"
+        android:textSize="@dimen/notice_button" />
+</LinearLayout>

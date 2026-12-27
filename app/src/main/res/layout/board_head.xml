@@ -23,5 +23,5 @@
         <ImageButton android:id="@+id/close" style="@style/IconButton" android:contentDescription="@string/close" android:src="@drawable/ic_close" />
     </LinearLayout>
 
-    <include layout="@layout/status" />
+    <include layout="@layout/status" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="12dp" />
 </LinearLayout>

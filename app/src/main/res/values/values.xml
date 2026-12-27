@@ -17,6 +17,9 @@
     <color name="busy_icon">#8FB6FF</color>
     <color name="low">#E8A33A</color>
 
+    <!-- Icon beside the name on a low screen, above it on others (values-h480dp). -->
+    <integer name="brand_orientation">0</integer>
+
     <style name="AppTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/chrome</item>
         <item name="android:statusBarColor">@color/chrome</item>
@@ -68,5 +71,10 @@
         <item name="android:gravity">center</item>
         <item name="android:textColor">@color/choice_text</item>
         <item name="android:textSize">@dimen/text_button</item>
+        <!-- With the largest letters a word can be wider than its button. -->
+        <item name="android:maxLines">1</item>
+        <item name="android:autoSizeTextType">uniform</item>
+        <item name="android:autoSizeMinTextSize">8sp</item>
+        <item name="android:autoSizeMaxTextSize">@dimen/text_button</item>
     </style>
 </resources>

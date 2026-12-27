@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-This page is for a reader at chess.com. It describes version 0.1.1. The app is not approved by chess.com and has no connection to it.
+This page is for a reader at chess.com. It describes version 0.1.2. The app works only with the Chessnut Move, and is tested with the firmware `ChessMove_1.0.39`. It is not approved by chess.com and has no connection to it.
 
 ## The way of a move
 
@@ -40,16 +40,16 @@ Links to other sites open in the browser of the device.
 
 ## Games against people
 
-The app sends no moves to these games until the user switches on "Play against people from the board". The text of the setting says that the moves cannot be undone, that chess.com has not approved the app, and that it could restrict the account.
+The app sends the board moves of the user to these games too. The setting "Play against people from the board" is on at first, and the user can switch it off. On the way to the first game against a person, a notice says that the board moves go to chess.com, that they cannot be undone, and how to switch this off. It comes until the user accepts it. The first start says that chess.com has not approved the app and could restrict the account. The text of the setting says that the moves cannot be undone, that chess.com has not approved the app, and that it could restrict the account.
 
-Two parts of the app check this before each move: the game rules in [`GameCore.kt`](../core/src/main/kotlin/app/chessboardbridge/core/GameCore.kt) and the script on the page. These rules also hold:
+Two parts of the app check the setting before each move: the game rules in [`GameCore.kt`](../core/src/main/kotlin/app/chessboardbridge/core/GameCore.kt) and the script on the page. These rules also hold:
 
 - A move counts only when the board was equal to the page before it. A piece that the motors moved, or that got stuck, does not become a move.
 - In a game of other people the app sends nothing, because the page gives the user no colour.
 - On a page that the script does not know, the app sends nothing.
 - Each move is sent once, with at most one more try.
 
-The tests in [`BridgeTest.kt`](../core/src/test/kotlin/app/chessboardbridge/core/BridgeTest.kt) cover these rules, for example `peopleGameFollowsButNeverSends`, `gameOfOtherPeopleGetsNoMove` and `positionMadeByTheMotorsIsNoUserMove`. The test `wholeGamesWithFaults` plays whole random games with faults, such as a lost connection or a stuck piece, and checks that no move is lost, repeated or invented.
+The tests in [`BridgeTest.kt`](../core/src/test/kotlin/app/chessboardbridge/core/BridgeTest.kt) cover these rules, for example `peopleGameNeverSendsWhenSwitchedOff`, `gameOfOtherPeopleGetsNoMove` and `positionMadeByTheMotorsIsNoUserMove`. The test `wholeGamesWithFaults` plays whole random games with faults, such as a lost connection or a stuck piece, and checks that no move is lost, repeated or invented.
 
 ## How to recognise the app
 
@@ -66,7 +66,7 @@ Android decides whether it sends the header. The two page objects do not depend 
 
 The app uses the board on the page because the official Connected Board interface is only for approved applications. The author plans to ask chess.com for this access.
 
-| Requirement | Version 0.1.1 |
+| Requirement | Version 0.1.2 |
 |---|---|
 | WebView of chess.com that the user can use | Yes. This is the main screen of the app |
 | WebSocket server that talks to chess.com | No |

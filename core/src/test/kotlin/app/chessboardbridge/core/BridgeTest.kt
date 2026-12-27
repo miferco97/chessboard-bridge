@@ -104,9 +104,9 @@ class BridgeTest {
         assertEquals(Phase.IN_SYNC, status.phase)
         userPlays(move("e2e4"))
         waitFor(Phase.STUCK, 20_000)
-        assertTrue(run(5_000) { "The board cannot move the pieces. Black queen beside h4 is too close to the white queen." in status.text.en }, status.text.en)
+        assertTrue(run(5_000) { "Black queen beside h4 is too close to the white queen." in status.text.en }, status.text.en)
         assertTrue(
-            "El tablero no puede mover las piezas. La dama negra junto a h4 está demasiado cerca de la dama blanca. Muévela al sitio libre junto a" in status.text["es"],
+            "La dama negra junto a h4 está demasiado cerca de la dama blanca. Muévela al sitio libre junto a" in status.text["es"],
             status.text["es"],
         )
         board.beside[32] = 1 to 60
@@ -334,6 +334,25 @@ class BridgeTest {
         pageHas()
     }
 
+    /** The captured piece is off the squares, but nobody holds the piece that moved. */
+    @Test fun illegalCaptureIsTakenBackToo() {
+        for ((fen, after, text) in listOf(
+            Triple("4k3/8/8/8/2b5/8/4r3/4K3 w - - 0 1", "4k3/8/8/8/2b5/8/4K3/8", "Estás en jaque. El tablero devuelve las piezas. Prueba otra vez."),
+            Triple("4k3/8/8/8/4r3/1n6/P7/4K3 w - - 0 1", "4k3/8/8/8/4r3/1P6/8/4K3", "Estás en jaque. El tablero devuelve las piezas. Prueba otra vez."),
+            Triple("4k3/8/8/8/3n4/8/P7/4K3 w - - 0 1", "4k3/8/8/8/3P4/8/8/4K3", "El tablero devuelve las piezas. Prueba otra vez."),
+            Triple("4k3/8/8/8/4r3/8/P7/4K3 w - - 0 1", "4k3/8/8/8/4r3/P7/8/4K3", "Estás en jaque. El tablero devuelve la pieza. Prueba otra vez."),
+        )) Rig().run {
+            val before = start(fen)
+            core.onBoard(Placement.fromFen(after)!!, 1_000)
+            core.tick(1_100)
+            assertEquals("Jugada no permitida", status!!.headline?.es, fen)
+            assertEquals(text, status!!.text.es)
+            ticks(1_200, 4_500)
+            assertEquals(listOf(before.placement), targets, fen)
+            assertEquals(emptyList<String>(), sent)
+        }
+    }
+
     @Test fun illegalMoveIsExplainedInLargeLettersUntilThePieceIsBack() = ready(Table(10)).run {
         val start = page.placement
         for (round in 1..2) {
@@ -394,6 +413,16 @@ class BridgeTest {
         assertTrue(run(20_000) { bridge.screen.notice != null }, "the next time it opens again")
         board.reachable = true
         assertTrue(run(60_000) { bridge.screen.notice == null })
+    }
+
+    @Test fun stopClosesTheNoticeAboutARepair() = ready(Table(10)).run {
+        byHand(Placement(without(page.placement, 52).cells.replaceRange(28, 29, "P"))) // e2 to e5
+        waitFor(Phase.MOVING)
+        assertNotNull(bridge.screen.notice)
+        bridge.stop(world.now)
+        run(300)
+        assertEquals(Phase.PAUSED, status.phase)
+        assertEquals(null, bridge.screen.notice, "after Stop the board puts nothing back")
     }
 
     @Test fun shortBreakShowsNoNotice() = ready(Table(6)).run {
@@ -470,7 +499,9 @@ class BridgeTest {
         assertEquals("f1c4", page.userMoves.last().toString())
     }
 
-    @Test fun peopleGameFollowsButNeverSends() = ready(Table(12, mode = Mode.PEOPLE)).run {
+    @Test fun peopleGameNeverSendsWhenSwitchedOff() = ready(Table(12, mode = Mode.PEOPLE)).run {
+        bridge.playPeople = false
+        run(200)
         val move = move("e2e4")
         userPlays(move)
         run(20_000)
@@ -482,9 +513,7 @@ class BridgeTest {
         assertEquals(0, page.calls)
     }
 
-    @Test fun peopleGameSendsWhenTheUserWantsIt() = ready(Table(12, mode = Mode.PEOPLE)).run {
-        bridge.playPeople = true
-        run(200)
+    @Test fun peopleGameSendsUntilSwitchedOff() = ready(Table(12, mode = Mode.PEOPLE)).run {
         assertEquals("Your move", status.text.en)
         userPlays(move("e2e4"))
         assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
@@ -497,7 +526,6 @@ class BridgeTest {
     }
 
     @Test fun gameOfOtherPeopleGetsNoMove() = Rig(Mode.PEOPLE).run {
-        core.playPeople = true
         val fen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
         val before = start(fen)
         core.onPage(Page(Mode.PEOPLE, fen, userIsWhite = null), 5_000)
@@ -561,11 +589,49 @@ class BridgeTest {
         assertTrue(run(60_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement })
     }
 
-    @Test fun unfinishedCastlingAndPromotion() {
-        for ((fen, text) in listOf(
-            "4k3/8/8/8/8/8/8/4K2R w K - 0 1" to "e1g1",
-            "7k/P7/8/8/8/8/8/K7 w - - 0 1" to "a7a8q",
-        )) {
+    @Test fun pawnOnTheLastRankWaitsForTheNewPiece() {
+        val fen = "1n5k/P7/8/8/8/8/8/K7 w - - 0 1"
+        fun ranks(eight: String, seven: String = "8") = Placement.fromFen("$eight/$seven/8/8/8/8/8/K7")!!
+        for ((pawn, piece, move) in listOf(
+            Triple("Pn5k", "Nn5k", "a7a8n"), Triple("Pn5k", "Qn5k", "a7a8q"), Triple("1P5k", "1R5k", "a7b8r"), Triple("1P5k", "1B5k", "a7b8b"),
+        )) Rig(Mode.PEOPLE).run {
+            start(fen)
+            core.onBoard(ranks(pawn), 1_000)
+            core.tick(1_100)
+            assertEquals("Pon en ${move.substring(2, 4)} la pieza que quieras", status!!.text.es)
+            ticks(1_200, 11_000)
+            assertEquals("Elige la pieza nueva", status!!.headline?.es)
+            // The page reports again and again, and the user takes a long time.
+            for (now in 11_000L..60_000L step 4_000) { core.onPage(Page(mode, fen, userIsWhite = true, flipped = now % 8_000 == 0L), now); core.onPage(Page(mode, fen, userIsWhite = true), now + 10); ticks(now + 100, now + 3_900) }
+            assertEquals(emptyList<String>() to emptyList<Placement>(), sent to targets, "nothing is sent, and the motors stay still")
+            core.onBoard(ranks(if (pawn[0] == 'P') "1n5k" else "7k"), 64_000)
+            ticks(64_100, 66_000)
+            core.onBoard(ranks(piece), 66_100)
+            ticks(66_200, 67_000)
+            assertEquals(listOf(move), sent)
+        }
+        // The new piece stands there already, and the pawn was forgotten. The motors take it away later.
+        Rig().run {
+            start(fen)
+            core.onBoard(ranks("Nn5k", "P7"), 1_000)
+            ticks(1_100, 2_400)
+            assertEquals(emptyList<String>(), sent)
+            ticks(2_500, 2_600)
+            assertEquals(listOf("a7a8n"), sent)
+        }
+        // The app may not send: the user chooses on the screen.
+        Rig(Mode.PEOPLE).run {
+            core.playPeople = false
+            start(fen)
+            core.onBoard(ranks("Pn5k"), 1_000)
+            ticks(1_100, 10_000)
+            assertEquals("Ahora juega de a7 a a8 en la pantalla.", status!!.text.es)
+            assertEquals(emptyList<String>() to emptyList<Placement>(), sent to targets)
+        }
+    }
+
+    @Test fun unfinishedCastling() {
+        for ((fen, text) in listOf("4k3/8/8/8/8/8/8/4K2R w K - 0 1" to "e1g1")) {
             val sent = mutableListOf<String>()
             val core = GameCore(object : GameCore.Output {
                 override fun moveBoard(target: Placement) = Unit
@@ -585,8 +651,7 @@ class BridgeTest {
             core.onPage(Page(Mode.PUZZLE, fen, userIsWhite = true), 0)
             core.onBoard(position.placement, 100)
             val move = position.legalMoves().first { it.toString() == text }
-            val half = if (position.isCastling(move)) table.without(position.placement, 60).cells.replaceRange(62, 63, "K")
-            else table.without(position.placement, move.from).cells.replaceRange(move.to, move.to + 1, "P")
+            val half = table.without(position.placement, move.from).cells.replaceRange(move.to, move.to + 1, "K")
             core.onBoard(Placement(half), 1_000)
             core.tick(2_000)
             assertEquals(emptyList(), sent, "a person may still finish it")
@@ -886,6 +951,7 @@ class BridgeTest {
     }
 
     @Test fun secondAttemptChecksTheModeAgain() = Rig().run {
+        core.playPeople = false
         val before = start("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1")
         core.onBoard(before.play(before.move("e2e4")).placement, 5_000)
         ticks(5_000, 6_000)
@@ -918,10 +984,10 @@ class BridgeTest {
         var faults = 0
         var puzzles = 0
         var early = 0
+        var promotions = ""
         for (seed in 1..(System.getenv("GAMES")?.toInt() ?: 40)) Table(
             seed, seed % 2 == 0, streams = seed % 3 != 0, mode = when (seed % 5) { 0, 1 -> Mode.PEOPLE; 2 -> Mode.PUZZLE; else -> Mode.BOT }, reversed = seed % 7 < 3,
         ).run {
-            bridge.playPeople = true
             bridge.nextPuzzle = true
             start()
             if (!page.usersTurn) page.reply()
@@ -957,9 +1023,14 @@ class BridgeTest {
                         world.after(random.nextLong(0, 4_000)) { board.drop(); bridge.retry(world.now) }
                     }
                 }
+                val illegal = if (random.nextInt(5) == 0) illegalCapture() else null
+                if (illegal != null) {
+                    faults++
+                    byHand(*illegal)
+                    continue
+                }
                 val move = page.position.legalMoves().random(random)
-                val simple = move.takeIf { it.promotion == null || it.promotion == 'q' } ?: move.copy(promotion = 'q')
-                intended += simple
+                intended += move
                 moves++
                 if (random.nextInt(3) == 0) board.handAtTheEnd = { pieces ->
                     val next = page.position.legalMoves().filter { it.promotion == null || it.promotion == 'q' }.randomOrNull(random)
@@ -997,13 +1068,14 @@ class BridgeTest {
                     }
                     world.after(1_000) { duringMotion() }
                 }
-                userPlays(simple, complete = random.nextBoolean())
+                userPlays(move, complete = random.nextBoolean())
             }
             run(60_000)
             assertEquals(intended, page.userMoves, "seed $seed\n${journal.takeLast(40).joinToString("\n")}")
             puzzles += page.puzzles
+            promotions += intended.mapNotNull { it.promotion }.joinToString("")
         }
-        println("whole games: $moves moves, $faults faults, $puzzles puzzles, $early moves during a motion")
+        println("whole games: $moves moves, $faults faults, $puzzles puzzles, $early moves during a motion, promotions ${promotions.groupingBy { it }.eachCount()}")
         assertTrue(early > 50, "the user must be faster than the motors, got $early")
         assertTrue(puzzles > 20, "the next puzzle must come, got $puzzles")
         assertFalse(moves < 500, "the test must play enough moves, got $moves")

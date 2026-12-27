@@ -7,18 +7,46 @@
     android:background="@color/chrome"
     android:orientation="vertical">
 
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/bar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/chrome"
-        android:foreground="?android:attr/selectableItemBackground"
+        android:foreground="?android:attr/selectableItemBackground">
+
+    <!-- The app's own mark, faint. It hides when a text or a button needs its place. -->
+    <LinearLayout
+        android:id="@+id/mark"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:alpha="0"
+        android:gravity="center_vertical"
+        android:importantForAccessibility="noHideDescendants"
+        android:orientation="horizontal">
+        <!-- The picture has the free edge of a launcher icon. -->
+        <ImageView android:layout_width="@dimen/icon_mark" android:layout_height="@dimen/icon_mark" android:scaleX="1.6" android:scaleY="1.6" android:src="@drawable/ic_bridge" />
+        <TextView
+            android:id="@+id/markName"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/app_name"
+            android:textColor="@color/text"
+            android:textSize="@dimen/text_button" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/line"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:minHeight="@dimen/bar_height"
         android:orientation="horizontal"
         android:paddingStart="8dp">
 
-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
+        <LinearLayout android:id="@+id/texts" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
             <include layout="@layout/status" />
             <TextView
                 android:id="@+id/details"
@@ -52,6 +80,7 @@
         </LinearLayout>
         <ImageButton android:id="@+id/menu" style="@style/IconButton" android:layout_height="@dimen/bar_button_height" android:contentDescription="@string/menu" android:src="@drawable/ic_menu" />
     </LinearLayout>
+    </FrameLayout>
 
     <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
         <FrameLayout android:id="@+id/page" android:layout_width="match_parent" android:layout_height="match_parent" />

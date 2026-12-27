@@ -5,7 +5,7 @@ enum class Mode(val maySend: Boolean) {
     PUZZLE(true),
     LESSON(true),
     ANALYSIS(true),
-    /** A game against a person: the app only follows it, unless the user wants [GameCore.playPeople]. */
+    /** A game against a person: with [GameCore.playPeople] off the app only follows it. */
     PEOPLE(false),
     UNKNOWN(false),
 }
@@ -117,7 +117,8 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             candidates = page?.let(::findCandidates) ?: emptyMap()
         }
 
-    private class Candidate(val move: Move, val settle: Long)
+    /** [choose]: the pawn stands on the last rank, and the user has not put the new piece there yet. */
+    private class Candidate(val move: Move, val settle: Long, val choose: Boolean = false)
     /** [start] and [target] are positions as they stand on the board, because the page can turn during a motion. */
     private class Motion(val start: Placement, val target: Placement, var sentAt: Long) {
         val squares = start.diff(target).size
@@ -145,8 +146,8 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     /** With [matchScreen]: the user sits at the other side of the board. */
     var turnedByUser = false
         private set
-    /** Send the moves of the user in games against people too. */
-    var playPeople = false
+    /** Send the moves of the user in games against people too. On until the user switches it off. */
+    var playPeople = true
     /** Open the next puzzle after a solved one. */
     var nextPuzzle = false
     private var solvedAt = 0L
@@ -533,7 +534,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             if (now < pending.deadline) return show(Phase.SENDING, Text("Sending your move", "Enviando tu jugada"))
             // The page still shows the old position, so the move was not played.
             this.pending = null
-            if (candidate?.move == pending.move) {
+            if (candidate?.move == pending.move && !candidate.choose) {
                 if (pending.attempt < 2 && page.maySend && !page.over) return play(pending.move, pending.attempt + 1, now)
                 output.journal("page did not accept ${pending.move}")
                 refused = pending.move
@@ -542,6 +543,20 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         }
         if (page.over) return show(Phase.OVER, Text("Game over", "Partida terminada"))
         val still = now - boardSince
+        if (candidate != null && candidate.choose) {
+            light(want.diff(board).associateWith { Light.BLUE })
+            if (!page.maySend) return show(Phase.USER_MOVING, playOnScreen(candidate.move.copy(promotion = null)))
+            val square = squareName(candidate.move.to)
+            if (still < timing.takeBack) return show(Phase.USER_MOVING, Text("Put the piece you want on $square", "Pon en $square la pieza que quieras"))
+            return show(
+                Phase.USER_MOVING,
+                Text(
+                    "Replace the pawn on $square with a queen, a rook, a bishop or a knight. If you do not have the piece, play this move on the screen.",
+                    "Cambia el peón de $square por una dama, una torre, un alfil o un caballo. Si no tienes la pieza, haz esta jugada en la pantalla.",
+                ),
+                headline = Text("Choose the new piece", "Elige la pieza nueva"),
+            )
+        }
         if (candidate != null && candidate.move != refused) {
             if (!page.maySend) {
                 light(want.diff(board).associateWith { Light.BLUE })
@@ -554,13 +569,14 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         if (missing < 0 && still < maxOf(timing.takeBack, timing.putAside) && want.diff(board).all { want[it] == EMPTY }) {
             return show(Phase.USER_MOVING, Text("Captured piece: off the squares.", "Pieza capturada: fuera de las casillas."))
         }
-        // A refused capture is complete, so nobody holds a piece.
-        if (missing > 0 && candidate == null && still < timing.pieceMissing) {
+        // After a capture the captured piece is off the squares, and another one stands in its place. So nobody holds a piece, also when it is not allowed.
+        val held = missing - want.diff(board).count { want[it] != EMPTY && board[it] != EMPTY }
+        if (held > 0 && candidate == null && still < timing.pieceMissing) {
             val text = if (still < timing.takeBack) Text("Reading your move", "Leyendo tu jugada") else Text("Finish your move", "Termina tu jugada")
             return show(Phase.USER_MOVING, text)
         }
         light(want.diff(board).associateWith { Light.RED })
-        if (missing > 0 && candidate == null) {
+        if (held > 0 && candidate == null) {
             // Somebody may hold the piece, so the motors stay still.
             return show(
                 Phase.WRONG,
@@ -574,9 +590,12 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             )
         }
         if (now - maxOf(boardSince, wantSince, refusedAt) < timing.takeBack) {
+            val back = if (missing > 0) Text("The board puts the pieces back. Try again.", "El tablero devuelve las piezas. Prueba otra vez.")
+            else Text("The board puts the piece back. Try again.", "El tablero devuelve la pieza. Prueba otra vez.")
+            val check = refused == null && candidates.isNotEmpty() && position?.inCheck == true
             return show(
                 if (refused != null) Phase.REFUSED else Phase.WRONG,
-                Text("The board puts the piece back. Try again.", "El tablero devuelve la pieza. Prueba otra vez."),
+                if (check) Text("You are in check. ${back.en}", "Estás en jaque. ${back.es}") else back,
                 headline = Text("Move not allowed", "Jugada no permitida").takeIf { refused == null } ?: Text("Move not accepted", "Jugada no aceptada"),
                 boardRepairs = true,
             )
@@ -612,8 +631,8 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             light(want.diff(board).associateWith { Light.RED })
             return show(
                 Phase.STUCK,
-                problem?.let { Text("The board cannot move the pieces. ${it.text}", "El tablero no puede mover las piezas. ${it.text.es}") }
-                    ?: describe(board, want).let { Text("The board could not finish. Finish by hand: $it.", "El tablero no ha podido terminar. Termina a mano: ${it.es}.") },
+                problem?.text
+                    ?: describe(board, want).let { Text("Finish by hand: $it.", "Termina a mano: ${it.es}.") },
                 headline = Text("The board is stuck", "El tablero está atascado"),
             )
         }
@@ -660,10 +679,16 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
                     val captured = position.capturedByEnPassant(move)
                     after[captured] = position.placement[captured]
                 }
-                move.promotion == 'q' -> after[move.to] = position.placement[move.from]
+                // The new piece is there, and the pawn too.
+                move.promotion != null -> after[move.from] = position.placement[move.from]
                 else -> continue
             }
             found.putIfAbsent(Placement(String(after)), Candidate(move, maxOf(timing.settleUnfinished, timing.moveDelay)))
+            if (move.promotion != null) {
+                after[move.from] = EMPTY
+                after[move.to] = position.placement[move.from]
+                found.putIfAbsent(Placement(String(after)), Candidate(move, 0, choose = true))
+            }
         }
         return found
     }

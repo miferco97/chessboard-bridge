@@ -60,6 +60,7 @@ class BoardPage(private val context: Context, private val app: App, private val 
         }
         delay.setOnSeekBarChangeListener(changes)
         restore.setOnSeekBarChangeListener(changes)
+        text(R.id.appVersion, context.getString(R.string.app_version, BuildConfig.VERSION_NAME))
         set(app.bridge.timing)
         match.isChecked = app.bridge.matchScreen
         match.setOnCheckedChangeListener { _, _ -> save() }
@@ -107,7 +108,7 @@ class BoardPage(private val context: Context, private val app: App, private val 
     private fun useDefaults() {
         set(Timing())
         match.isChecked = false
-        people.isChecked = false
+        people.isChecked = true
         puzzle.isChecked = false
         save()
     }

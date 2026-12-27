@@ -1,27 +1,29 @@
 <p align="center"><img src="docs/images/icon.svg" width="112" height="112" alt=""></p>
 <h1 align="center">Chessboard Bridge</h1>
 <p align="center">
-  Move a real piece on your chessboard, and the app plays the same move on the chess.com page.<br>
-  <sub>Unofficial Android app. Works with the Chessnut Move board. Version 0.1.1, English and Spanish.</sub>
+  Move a real piece on your Chessnut Move, and the app plays the same move on the chess.com page.<br>
+  <sub>Unofficial Android app, only for the Chessnut Move board. Version 0.1.2, English and Spanish.</sub>
 </p>
 
 > [!IMPORTANT]
-> This is an independent personal project of [miferco97](https://github.com/miferco97). It has no connection to Chess.com or to the maker of the board. chess.com has not approved this app. You use it at your own risk: see [Responsibility](#responsibility).
+> **Only for the Chessnut Move.** The app is tested with one board, with the firmware `ChessMove_1.0.39`. It does not work with other boards: see [Tested with](#tested-with).
+>
+> This is an independent personal project of [miferco97](https://github.com/miferco97). It has no connection to Chess.com or to Chessnut, the maker of the board. chess.com has not approved this app. You use it at your own risk: see [Responsibility](#responsibility).
 
-<p align="center"><img src="docs/images/how-it-works.svg" width="880" alt="You move a piece by hand on your board. The app recognises the move over Bluetooth and plays it on the normal chess.com page. chess.com answers, and motors move the pieces of the opponent on your board."></p>
+<p align="center"><img src="docs/images/how-it-works.svg" width="880" alt="You move a piece by hand on your Chessnut Move. The app recognises the move over Bluetooth and plays it on the normal chess.com page. chess.com answers, and the motors of the board move the pieces of the opponent."></p>
 
 ## Why this app
 
-It is made for older people who bought the board to play on a real chessboard on their own, with chess.com, and who do not know much about technology. In the author's experience, the apps that exist today are too complex for them and not robust enough, and do not say clearly what to do when something fails. This app makes it as simple as possible: one line on the screen says what happens now, and after a problem a window in large letters says what to do.
+It is made for older people who bought a Chessnut Move to play on a real chessboard on their own, with chess.com, and who do not know much about technology. In the author's experience, the apps that exist today are too complex for them and not robust enough, and do not say clearly what to do when something fails. This app makes it as simple as possible: one line on the screen says what happens now, and after a problem a window in large letters says what to do.
 
 ## What the app does
 
-The board is a Bluetooth chessboard whose pieces move by motors. The app opens the normal chess.com website and keeps the board and the page equal:
+The Chessnut Move is a Bluetooth chessboard that moves its pieces by itself. The app opens the normal chess.com website and keeps the Chessnut Move and the page equal:
 
 - You move a piece by hand on the board. The app plays the same move on the page.
-- The opponent moves on the page. Motors make the same move on the board.
+- The opponent moves on the page. The Chessnut Move makes the same move on the board.
 
-This works in bot games, puzzles, lessons and analysis. In a game against a person, the app at first only follows the position, and you play your move on the screen. The setting "Play against people from the board" sends your board moves to these games too. It is off until the user switches it on.
+This works in bot games, puzzles, lessons, analysis and games against people. You can switch off "Play against people from the board". In a game against a person the app then only follows the position, and you play your move on the screen.
 
 ## What it does not do
 
@@ -58,7 +60,7 @@ More in [docs/privacy.md](docs/privacy.md).
 
 ## Use
 
-You need the board and a phone or tablet with Android 8 or later. Download the APK from [Releases](https://github.com/miferco97/chessboard-bridge/releases) and open it on the device, or [build the app](docs/development.md) yourself.
+You need a Chessnut Move and a phone or tablet with Android 8 or later. Download the APK from [Releases](https://github.com/miferco97/chessboard-bridge/releases) and open it on the device, or [build the app](docs/development.md) yourself.
 
 1. Switch the board on and wait for the solid green light (about 30 s). Close other apps that use the board.
 2. Open the app and log in to chess.com with your password. Google does not allow its login inside apps.
@@ -66,7 +68,7 @@ You need the board and a phone or tablet with Android 8 or later. Download the A
 
 The line at the top shows what happens now. Touch it to open "Board and settings":
 
-<p align="center"><img src="docs/images/board-and-settings.png" width="880" alt="The page Board and settings: a drawing of the real pieces with a battery ring around each one, and the settings beside it. Play against people from the board is off."></p>
+<p align="center"><img src="docs/images/board-and-settings.png" width="880" alt="The page Board and settings: a drawing of the real pieces with a battery ring around each one, and the settings beside it. Play against people from the board is on, as at a first start."></p>
 <p align="center"><sub>"Board and settings" on a tablet, with a simulated board.</sub></p>
 
 The settings, castling, promotion and help with problems are in [docs/use.md](docs/use.md).
@@ -80,9 +82,23 @@ You use this app at your own risk. It comes without any warranty. As far as the 
 
 You are responsible for following the rules of chess.com, above all in games against people. Do not use this app, or a changed version of it, to cheat.
 
+## Tested with
+
+| Part | Tested |
+|---|---|
+| Board | One Chessnut Move, firmware `ChessMove_1.0.39` |
+| Phone | Samsung, Android 13 |
+| Tablet | Samsung, Android 16 |
+
+- **Other firmware versions of the Chessnut Move are not tested.** The board can then react in another way, for example when a piece blocks the motors. "Board and settings" shows the version of your board.
+- **Other boards do not work.** This is also true for other boards of Chessnut. The app connects only to a device whose name starts with "Chessnut Move", and it speaks only the protocol of this board.
+- **Other phones and tablets** need Android 8 or later. They are not tested with a real board.
+
+If you use another firmware version, please say in an [issue](https://github.com/miferco97/chessboard-bridge/issues) whether it works.
+
 ## Development
 
-The app is written in Kotlin and has two parts. `core` holds the board protocol and the game rules, without Android. `app` holds the screen, the Bluetooth link and the script for the page. The tests play whole random games against a simulated board that fails at random.
+The app is written in Kotlin and has two parts. `core` holds the protocol of the Chessnut Move and the game rules, without Android. `app` holds the screen, the Bluetooth link and the script for the page. The tests play whole random games against a simulated board that fails at random.
 
 Commands, structure and repairs are in [docs/development.md](docs/development.md).
 

@@ -33,6 +33,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import app.chessboardbridge.core.Link
+import app.chessboardbridge.core.Mode
 import app.chessboardbridge.core.Phase
 import app.chessboardbridge.core.Screen
 import app.chessboardbridge.core.Status
@@ -46,6 +47,8 @@ class MainActivity : Activity() {
     private var logOpen = false
     private var boardPage: BoardPage? = null
     private var boardDialog: Dialog? = null
+    /** A notice that comes until the user accepts it. */
+    private var acceptDialog: Dialog? = null
     /** After a crash of the page: its address, until the user sees the app again. */
     private var waiting: String? = null
     private var crashedAt = Long.MIN_VALUE / 2
@@ -60,13 +63,39 @@ class MainActivity : Activity() {
         askAcceptance()
     }
 
+    private val accepted get() = getPreferences(MODE_PRIVATE).getBoolean("accepted", false)
+
     /** Once, at the first start. Who installs only the APK does not see the README. */
     private fun askAcceptance() {
-        if (getPreferences(MODE_PRIVATE).getBoolean("accepted", false)) return
-        AlertDialog.Builder(words, android.R.style.Theme_DeviceDefault_Dialog_Alert).setMessage(R.string.own_risk).setCancelable(false)
-            .setPositiveButton(R.string.accept) { _, _ -> getPreferences(MODE_PRIVATE).edit().putBoolean("accepted", true).apply() }
-            .show()
+        if (!accepted) askToAccept("accepted", R.layout.first_start, ::tellAgedWebView)
     }
+
+    /** On the way to the first game against a person. The user must know that the board plays there too, and how to stop that. */
+    private fun askAboutPeople(mode: Mode?) {
+        if (mode != Mode.PEOPLE || !app.bridge.playPeople || !accepted || acceptDialog?.isShowing == true) return
+        if (!getPreferences(MODE_PRIVATE).getBoolean("acceptedPeople", false)) askToAccept("acceptedPeople", R.layout.first_people)
+    }
+
+    private fun askToAccept(key: String, layout: Int, then: () -> Unit = {}) {
+        acceptDialog = Dialog(words, android.R.style.Theme_Material_Dialog_NoActionBar).apply {
+            setContentView(layout)
+            setCancelable(false)
+            findViewById<View>(R.id.accept).setOnClickListener {
+                getPreferences(MODE_PRIVATE).edit().putBoolean(key, true).apply()
+                app.log.add("app", "the user accepted: $key")
+                dismiss()
+                then()
+            }
+            window?.run {
+                setBackgroundDrawableResource(R.drawable.dialog)
+                setLayout(noticeWidth, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            show()
+        }
+    }
+
+    private val noticeWidth get() =
+        minOf(resources.getDimensionPixelSize(R.dimen.notice_width), ((resources.configuration.screenWidthDp - 20) * resources.displayMetrics.density).toInt())
 
     /** Makes the screen for the present language and size. The chess.com page is only moved, so a game goes on. */
     private fun build() {
@@ -91,8 +120,9 @@ class MainActivity : Activity() {
         for (id in listOf(R.id.notice, R.id.noticeText, R.id.noticeClose)) findViewById<View>(id).setOnClickListener { app.bridge.closeNotice() }
         // A low screen needs the whole width, or a long text hides below the button.
         val low = resources.configuration.screenHeightDp < 480
-        if (wide && !low) findViewById<View>(R.id.notice).layoutParams.width =
-            minOf(resources.getDimensionPixelSize(R.dimen.notice_width), ((resources.configuration.screenWidthDp - 20) * resources.displayMetrics.density).toInt())
+        if (wide && !low) findViewById<View>(R.id.notice).layoutParams.width = noticeWidth
+        findViewById<View>(R.id.markName).visibility = if (wide) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.line).addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> showWhatFits() }
         showLog()
     }
 
@@ -108,7 +138,9 @@ class MainActivity : Activity() {
         boardDialog?.dismiss()
         boardPage = null
         boardDialog = null
+        acceptDialog?.dismiss()
         build()
+        askAcceptance()
         show(app.bridge.screen)
         if (reopen) showBoardPage()
     }
@@ -138,6 +170,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         boardDialog?.dismiss()
+        acceptDialog?.dismiss()
         if (app.onScreen == null) {
             app.log.onLine = null
             app.bridge.onPageGone(app.now)
@@ -175,13 +208,21 @@ class MainActivity : Activity() {
             waiting = last
             if (app.visible) if (again) explain(R.string.page_crashed, R.string.reload, ::reload) else reopenAfterCrash()
         }
-        val part = WebView.getCurrentWebViewPackage()
-        val update = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${part?.packageName ?: "com.google.android.webview"}"))
-        if (!works) return explain(R.string.old_webview, R.string.open) { open(update) }
-        val version = part?.versionName?.substringBefore('.')?.toIntOrNull() ?: return
+        if (works) tellAgedWebView() else explain(R.string.old_webview, R.string.open, ::updateWebView)
+    }
+
+    private fun updateWebView() {
+        val name = WebView.getCurrentWebViewPackage()?.packageName ?: "com.google.android.webview"
+        open(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$name")))
+    }
+
+    private fun tellAgedWebView() {
+        // The first start shows one window at a time.
+        if (!accepted) return
+        val version = WebView.getCurrentWebViewPackage()?.versionName?.substringBefore('.')?.toIntOrNull() ?: return
         if (version >= GOOD_WEBVIEW || getPreferences(MODE_PRIVATE).getInt("toldWebView", 0) == version) return
         getPreferences(MODE_PRIVATE).edit().putInt("toldWebView", version).apply()
-        explain(R.string.aged_webview, R.string.open) { open(update) }
+        explain(R.string.aged_webview, R.string.open, ::updateWebView)
     }
 
     private fun reload() = if (waiting == null) web.reload() else reopenAfterCrash()
@@ -261,6 +302,7 @@ class MainActivity : Activity() {
         window.decorView.keepScreenOn = awake
         boardPage?.view?.keepScreenOn = awake
         boardPage?.show(screen)
+        askAboutPeople(screen.mode)
         val code = app.language.code
         val ready = screen.link == Link.READY
         val bad = screen.isProblem
@@ -294,8 +336,10 @@ class MainActivity : Activity() {
         }
         val action = findViewById<Button>(R.id.action)
         val paused = screen.status.phase == Phase.PAUSED
-        // The notice has its own button.
-        val canRetry = screen.link == Link.WAITING || screen.status.canRetry && screen.noticeClosed
+        val letters = resources.configuration.fontScale
+        val crowded = !wide && letters > 1.5f
+        // The notice has its own button. In a crowded line this one comes and goes with each try to connect, and would move the notice below a finger.
+        val canRetry = screen.link == Link.WAITING && !(crowded && screen.notice != null) || screen.status.canRetry && screen.noticeClosed
         when {
             screen.link == Link.OFF -> action.offer(R.string.connect, ::connect)
             screen.status.phase == Phase.MOVING -> action.offer(R.string.stop) { app.bridge.stop(app.now) }
@@ -304,7 +348,10 @@ class MainActivity : Activity() {
             else -> action.visibility = View.GONE
         }
         // On a phone the name of a problem and its button need the whole line. After a stop the text must not break either.
-        val tight = (bad || paused) && !wide && action.visibility == View.VISIBLE
+        val offered = !wide && action.visibility == View.VISIBLE
+        val tight = offered && (bad || paused || letters > 1.15f)
+        // Beside a button the largest letters break inside a word. During a motion the line must not grow, and its text is short.
+        stack(crowded && offered && screen.status.phase != Phase.MOVING)
         findViewById<View>(R.id.link).visibility = if (tight) View.GONE else View.VISIBLE
         if (tight) findViewById<View>(R.id.battery).visibility = View.GONE
         val strong = screen.link == Link.OFF || bad
@@ -318,6 +365,34 @@ class MainActivity : Activity() {
             text = words.resources.getQuantityString(R.plurals.weak_pieces, weak, weak)
         }
     }
+
+    /** Puts the button below the text, or beside it. */
+    private fun stack(below: Boolean) {
+        val texts = findViewById<LinearLayout>(R.id.texts)
+        val action = findViewById<View>(R.id.action)
+        if ((action.parent === texts) == below) return
+        (action.parent as ViewGroup).removeView(action)
+        texts.orientation = if (below) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        if (below) texts.addView(action) else findViewById<ViewGroup>(R.id.line).addView(action, 1)
+    }
+
+    /** Shows the mark, and the number of weak pieces, only where they fit. Only the transparency changes, so this starts no new layout. */
+    private fun showWhatFits() {
+        val mark = findViewById<View>(R.id.mark)
+        val details = findViewById<TextView>(R.id.details)
+        details.alpha = if (details.showsWholeWords) 1f else 0f
+        val texts = listOf(findViewById<View>(R.id.chip), details).filter { it.visibility == View.VISIBLE && it.alpha > 0 }
+        val icons = listOf(R.id.action, R.id.link, R.id.battery, R.id.menu).map { findViewById<View>(it) }.filter { it.visibility == View.VISIBLE }
+        val air = 8 * resources.displayMetrics.density
+        fun left(view: View) = IntArray(2).also(view::getLocationInWindow)[0]
+        val free = texts.all { left(it) + it.width + air < left(mark) } && icons.all { left(it) > left(mark) + mark.width + air }
+        mark.alpha = if (free && !app.bridge.screen.isProblem) 0.4f else 0f
+    }
+
+    /** False when the text is cut, or breaks inside a word. */
+    private val TextView.showsWholeWords get() = layout?.run {
+        (0 until lineCount).all { getEllipsisCount(it) == 0 && (getLineEnd(it) == text.length || text[getLineEnd(it) - 1].isWhitespace()) }
+    } ?: true
 
     private val wide get() = resources.configuration.screenWidthDp >= 600
 
