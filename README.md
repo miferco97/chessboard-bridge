@@ -2,7 +2,7 @@
 <h1 align="center">Chessboard Bridge</h1>
 <p align="center">
   Move a real piece on your Chessnut Move, and the app plays the same move on the chess.com page.<br>
-  <sub>Unofficial Android app, only for the Chessnut Move board. Version 0.1.3, English and Spanish.</sub>
+  <sub>Unofficial Android app, only for the Chessnut Move board. Version 0.1.4, English and Spanish.</sub>
 </p>
 
 > [!IMPORTANT]

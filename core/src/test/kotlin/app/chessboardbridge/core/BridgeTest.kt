@@ -309,6 +309,57 @@ class BridgeTest {
         waitFor(Phase.IN_SYNC, 4_000)
     }
 
+    /** Seen on the tablet: the board was off for a while, and the user had to touch "Retry" twice. */
+    @Test fun boardThatWasOffForAWhileConnectsWithoutATouch() = Table(33).run {
+        board.reachable = false
+        start()
+        run(100_000)
+        board.reachable = true
+        board.neverReports = true
+        val on = world.now
+        assertTrue(run(12_000) { bridge.screen.link == Link.WAKING }, "at most one try and 5 s: ${bridge.screen}")
+        var button = false
+        run(30_000 - (world.now - on)) { button = button || bridge.screen.link == Link.WAITING || status.headline != null; false }
+        assertFalse(button, "the board starts, so there is nothing to do for the user")
+        assertEquals(0, board.oldLinks, "the app waits until Android has ended the old link")
+        board.neverReports = false
+        waitFor(Phase.IN_SYNC, 12_000)
+    }
+
+    /** After some minutes without a board the app looks for it less often, until the user touches Retry. */
+    @Test fun pausesGrowOnlyAfterSomeMinutes() = Table(34).run {
+        board.reachable = false
+        start()
+        fun longest(time: Long): Long {
+            var since = 0L
+            var longest = 0L
+            run(time) {
+                if (bridge.screen.link != Link.WAITING) since = 0 else if (since == 0L) since = world.now
+                if (since > 0) longest = maxOf(longest, world.now - since)
+                false
+            }
+            return longest
+        }
+        assertTrue(longest(290_000) in 4_000..5_100)
+        run(60_000)
+        assertTrue(longest(120_000) in 29_000..30_100)
+        bridge.retry(world.now)
+        assertTrue(longest(60_000) in 4_000..5_100)
+        run(400_000)
+        assertTrue(run(60_000) { bridge.screen.link == Link.CONNECTING })
+        bridge.driver.hurry(world.now)
+        assertTrue(longest(60_000) in 4_000..5_100, "the user opens the app during a try")
+    }
+
+    /** The user disconnects and connects again at once, so Android still has the old link. */
+    @Test fun oldLinkOfAndroidIsTriedAgainSoon() = ready(Table(35)).run {
+        bridge.driver.disconnect(world.now)
+        run(200)
+        bridge.driver.connect(world.now)
+        assertTrue(run(4_000) { status.headline == null && bridge.screen.link == Link.READY }, "$status")
+        assertEquals(1, board.oldLinks)
+    }
+
     @Test fun refusedMoveIsTriedTwiceAndTakenBack() = ready(Table(9)).run {
         page.refuse = 99
         userPlays(move("e2e4"))
@@ -434,19 +485,21 @@ class BridgeTest {
     /** Several quick failures in a row are no short break. */
     @Test fun secondLossIsExplained() {
         val seen = mutableListOf<String?>()
+        var headline: String? = null
         val radio = object : Radio {
             override fun open() = Unit
             override fun close() = Unit
             override fun write(data: ByteArray, withReply: Boolean) = true
         }
         val driver = BoardDriver(radio, { _, _ -> }, object : BoardDriver.Listener {
-            override fun onLink(link: Link, status: Status, now: Long) { if (link == Link.WAITING) seen += status.headline?.en }
+            override fun onLink(link: Link, status: Status, now: Long) { headline = status.headline?.en }
             override fun onBoardMessage(message: BoardMessage, now: Long) = Unit
             override fun onSent(name: String, now: Long) = Unit
         })
         driver.connect(0)
         for ((n, loss) in listOf(Loss.ENDED, Loss.ENDED, Loss.NOT_FOUND, Loss.ENDED, Loss.BLUETOOTH_OFF, Loss.SILENT).withIndex()) {
             driver.onLost(loss, "test", n * 100_000L)
+            seen += headline
             driver.tick(n * 100_000L + 50_000)
         }
         assertEquals(listOf(null, "Connection lost", "Board not found", "Board not found", "Bluetooth is off", "The board does not answer"), seen)
@@ -735,6 +788,42 @@ class BridgeTest {
         assertEquals("Cambia el peón de b1 por una dama, una torre, un alfil o un caballo. Si no tienes la pieza, haz esta jugada en la pantalla.", choosePiece("b1", "qrbn").es)
         assertEquals("Replace the pawn on b1 with a queen. For another piece, play this move on the screen: the pawn stays and counts as that piece.", choosePiece("b1", "q").en)
         assertEquals("Haz esta jugada en la pantalla y elige allí la pieza. El peón se queda en b1 y cuenta como esa pieza.", choosePiece("b1", "").es)
+    }
+
+    /** Seen on the real board: 0 % stayed on the screen for up to 40 s after its start, and the cable showed up to 30 s late. */
+    @Test fun batteryShowsOnlyRealValuesAndTheCableSoon() = Table(31).run {
+        board.battery = 0
+        start()
+        assertFalse(run(25_000) { bridge.screen.battery != null }, "the board does not know its battery yet")
+        board.battery = 62
+        assertTrue(run(3_500) { bridge.screen.battery == BoardMessage.Battery(62, charging = false) })
+        board.charging = true
+        assertTrue(run(5_500) { bridge.screen.battery?.charging == true })
+        board.charging = false
+        assertTrue(run(5_500) { bridge.screen.battery?.charging == false })
+        // Switched off and on again: the old value is not true any more.
+        board.battery = 0
+        board.drop()
+        assertFalse(run(20_000) { bridge.screen.link == Link.READY && bridge.screen.battery != null })
+    }
+
+    /** Android sometimes refuses the first try. The app was not connected yet, so it must not say "Reconnecting" or offer a button. */
+    @Test fun firstRefusedTryLooksLikeTheSearch() = Table(32).run {
+        fun seen(until: () -> Boolean) = mutableListOf<Pair<Link, String>>().also { list ->
+            assertTrue(run(30_000) { (bridge.screen.link to bridge.screen.status.full.en).let { if (list.lastOrNull() != it) list += it }; until() })
+        }
+        board.refusedOpens = 1
+        start()
+        val first = seen { bridge.screen.link == Link.READY }
+        assertEquals(2, board.opens)
+        assertEquals(emptyList(), first.filter { it.first == Link.WAITING || "econnect" in it.second || "not connected" in it.second }, "$first")
+        // A break after the connection is another thing.
+        board.drop()
+        assertTrue(seen { bridge.screen.link == Link.READY }.any { it == Link.WAITING to "Reconnecting" })
+        // A board that is really away is still explained.
+        board.reachable = false
+        board.drop()
+        assertTrue(run(60_000) { bridge.screen.link == Link.WAITING && bridge.screen.status.headline?.en == "Board not found" })
     }
 
     @Test fun unfinishedCastling() {

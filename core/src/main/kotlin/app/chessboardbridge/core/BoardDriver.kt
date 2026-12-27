@@ -61,6 +61,11 @@ enum class Loss(val headline: Text, val text: Text, val needsUser: Boolean = fal
 /** Times in milliseconds. */
 data class LinkTiming(
     val retryDelays: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000),
+    /** The longest pause in the first minutes after a loss, a touch or the opening of the app, while the user probably waits for the board. */
+    val soonDelay: Long = 5_000,
+    val soonTime: Long = 300_000,
+    /** Android ends a closed link about 1 s later. A new connection before that gets the old link, which has no services. */
+    val linkEnd: Long = 2_000,
     val openTimeout: Long = 45_000,
     val firstReport: Long = 2_500,
     /** New connections to a board that sends no position, before the app stays connected and explains it. */
@@ -68,11 +73,15 @@ data class LinkTiming(
     val writeGap: Long = 100,
     val writeTimeout: Long = 4_000,
     val heartbeat: Long = 30_000,
+    /** The board does not report its battery or a plugged cable by itself. */
+    val battery: Long = 5_000,
+    /** Just after its start the board does not know its battery yet. */
+    val batteryUnknown: Long = 3_000,
 )
 
 /**
  * Keeps the board connected for as long as the user wants it.
- * It never gives up: after each failure it waits a little longer, at most 30 s.
+ * It never gives up: after each failure it waits a little longer, at most 5 s in the first minutes and 30 s later.
  * All functions run on one thread and take the current time.
  */
 class BoardDriver(
@@ -82,7 +91,7 @@ class BoardDriver(
     private val timing: LinkTiming = LinkTiming(),
 ) {
     interface Listener {
-        /** [status] is for the user, and matters while the board is not connected. */
+        /** [link] and [status] are for the user. The status matters while the board is not connected. */
         fun onLink(link: Link, status: Status, now: Long)
         fun onBoardMessage(message: BoardMessage, now: Long)
         /** The board has received this command. */
@@ -95,18 +104,26 @@ class BoardDriver(
         private set
     private var since = 0L
     private var retryAt = 0L
+    /** Since when the user probably waits for the board. */
+    private var waitsSince = 0L
     private var failures = 0
     /** What the user sees until the board is connected. Null after a short break, which the app repairs by itself. */
     private var loss: Loss? = null
     private var wakeTries = 0
     private var silentLinks = 0
     private var heardReport = false
+    /** The board was connected since the user asked for it. */
+    private var wasReady = false
+    /** Null until the first answer. */
+    private var batteryKnown: Boolean? = null
+    private var oldLink = false
 
     private val queue = ArrayDeque<Command>()
     private var writing: Command? = null
     private var writeStarted = 0L
     private var lastWrite = 0L
     private var nextHeartbeat = 0L
+    private var nextBattery = 0L
     private var reader = MoveProtocol.Reader()
 
     fun connect(now: Long) {
@@ -114,6 +131,9 @@ class BoardDriver(
         failures = 0
         silentLinks = 0
         loss = null
+        wasReady = false
+        oldLink = false
+        waitsSince = now
         open(now)
     }
 
@@ -124,8 +144,9 @@ class BoardDriver(
         change(Link.OFF, "you disconnected", now)
     }
 
-    /** Bluetooth came back or the user is impatient: do not wait for the next try. */
+    /** Bluetooth came back, or the user is impatient or opens the app: do not wait for the next try. */
     fun hurry(now: Long) {
+        waitsSince = now
         if (link == Link.WAITING) retryAt = now
     }
 
@@ -147,10 +168,15 @@ class BoardDriver(
             Link.WAITING -> if (now >= retryAt) open(now)
             Link.CONNECTING -> if (now - since > timing.openTimeout) fail(Loss.SILENT, "no answer while connecting", now)
             Link.WAKING -> wake(now)
-            Link.READY -> if (now >= nextHeartbeat) {
-                nextHeartbeat = now + timing.heartbeat
-                send("battery", MoveProtocol.ASK_BATTERY, quiet = true)
-                send("pieces", MoveProtocol.ASK_PIECES, quiet = true)
+            Link.READY -> {
+                if (now >= nextBattery) {
+                    nextBattery = now + if (batteryKnown == true) timing.battery else timing.batteryUnknown
+                    send("battery", MoveProtocol.ASK_BATTERY, quiet = true)
+                }
+                if (now >= nextHeartbeat) {
+                    nextHeartbeat = now + timing.heartbeat
+                    send("pieces", MoveProtocol.ASK_PIECES, quiet = true)
+                }
             }
         }
         pump(now)
@@ -160,11 +186,20 @@ class BoardDriver(
         if (link != Link.CONNECTING) return
         wakeTries = 0
         heardReport = false
+        oldLink = false
         reader = MoveProtocol.Reader()
         loss = null
         change(Link.WAKING, details, now)
         wake(now)
         pump(now)
+    }
+
+    /** Android handed over a link that it was just ending. This says nothing about the board, so try again soon, but only once in a row. */
+    fun onOldLink(detail: String, now: Long) {
+        if (link != Link.CONNECTING) return
+        if (oldLink) return fail(Loss.SILENT, detail, now)
+        oldLink = true
+        pause(detail, now)
     }
 
     /** [detail] is for the log. */
@@ -202,7 +237,18 @@ class BoardDriver(
         listener.onBoardMessage(message, now)
     }
 
-    fun onResponseData(data: ByteArray, now: Long) = listener.onBoardMessage(reader.response(data), now)
+    fun onResponseData(data: ByteArray, now: Long) {
+        val message = reader.response(data)
+        if (message is BoardMessage.Battery) {
+            val first = batteryKnown == null
+            batteryKnown = message.percent > 0
+            if (message.percent == 0) {
+                if (first) journal.add("board", "does not know its battery yet")
+                return
+            }
+        }
+        listener.onBoardMessage(message, now)
+    }
 
     private fun open(now: Long) {
         change(Link.CONNECTING, "try ${failures + 1}", now)
@@ -221,15 +267,23 @@ class BoardDriver(
         if (silentLinks >= timing.silentLinks) {
             return ready("connected, but the board sends no position", now)
         }
+        pause("the board sends no position, so it probably starts", now)
+    }
+
+    /** Closes the link without calling it a failure. */
+    private fun pause(detail: String, now: Long) {
         radio.close()
         reset()
-        retryAt = now + timing.retryDelays[0]
-        change(Link.WAITING, "the board sends no position, so it probably starts", now)
+        retryAt = now + timing.linkEnd
+        change(Link.WAITING, detail, now)
     }
 
     private fun ready(detail: String, now: Long) {
         change(Link.READY, detail, now)
-        // Just after the start the board does not know its batteries yet, so ask again soon.
+        wasReady = true
+        batteryKnown = null
+        nextBattery = now + timing.batteryUnknown
+        // Just after the start the board does not know the batteries of its pieces yet, so ask again soon.
         nextHeartbeat = now + timing.heartbeat / 3
         send("firmware", MoveProtocol.ASK_FIRMWARE)
         send("battery", MoveProtocol.ASK_BATTERY)
@@ -252,7 +306,9 @@ class BoardDriver(
     private fun fail(cause: Loss, detail: String, now: Long) {
         radio.close()
         reset()
-        val delay = timing.retryDelays[failures.coerceAtMost(timing.retryDelays.lastIndex)]
+        if (link == Link.READY) waitsSince = now
+        val longest = if (now - waitsSince < timing.soonTime) timing.soonDelay else Long.MAX_VALUE
+        val delay = timing.retryDelays[failures.coerceAtMost(timing.retryDelays.lastIndex)].coerceAtMost(longest)
         failures++
         loss = when {
             cause.needsUser -> cause
@@ -273,8 +329,11 @@ class BoardDriver(
         link = next
         since = now
         journal.add("link", "$next: $detail")
-        val text = loss?.text ?: if (silentLinks > 0) STARTING else next.label
-        listener.onLink(next, Status(Phase.OFFLINE, text, headline = loss?.headline), now)
+        // Until the first connection, a short pause before the next try is still a part of the search.
+        val searching = next == Link.WAITING && loss == null && (silentLinks > 0 || !wasReady)
+        val shown = if (searching) Link.CONNECTING else next
+        val text = loss?.text ?: if (silentLinks > 0) STARTING else shown.label
+        listener.onLink(shown, Status(Phase.OFFLINE, text, headline = loss?.headline), now)
     }
 
     companion object {
