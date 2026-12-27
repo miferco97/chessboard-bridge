@@ -28,14 +28,14 @@ val Screen.isProblem get() = look.icon == R.drawable.ic_bad
 /** Each new text costs a layout, and a screen reader says it again. */
 fun TextView.put(next: String) { if (text.toString() != next) text = next }
 
-/** Fills `status.xml`. */
-fun View.showStatus(screen: Screen, language: String) {
+/** Fills `status.xml`. [short]: only the name of a problem, because the notice over the page explains it. */
+fun View.showStatus(screen: Screen, language: String, short: Boolean = false) {
     val look = screen.look
     val searching = screen.link != Link.OFF && screen.link != Link.READY && screen.status.phase in setOf(Phase.OFFLINE, Phase.NO_PAGE, Phase.NO_GAME)
     findViewById<TextView>(R.id.status).put(if (searching) {
         if (screen.linkReason == BoardDriver.STARTING) BoardDriver.STARTING[language]
         else listOfNotNull(screen.link.label, screen.linkReason.takeIf { screen.link == Link.WAITING }).joinToString(": ") { it[language] }
-    } else screen.status.text[language])
+    } else (screen.status.headline.takeIf { short } ?: screen.status.full)[language])
     findViewById<ImageView>(R.id.statusIcon).setImageResource(look.icon)
     findViewById<View>(R.id.chip).background.mutate().setTint(look.chip?.let(context::getColor) ?: Color.TRANSPARENT)
 }

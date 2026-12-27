@@ -3,6 +3,7 @@ package app.chessboardbridge.core
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class BridgeTest {
@@ -81,6 +82,18 @@ class BridgeTest {
             board.beside[32] = 254 to 143
             assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == view(page.placement) }, "no Retry needed: $status")
         }
+    }
+
+    /** Seen on the real board: after three tries it said only "finish by hand", and the pawn on the edge 7 s later. */
+    @Test fun refusedMotionIsExplainedAtOnce() = ready(Table(23)).run {
+        run(5_000)
+        userPlays(move("e2e4"))
+        board.beside[32] = 255 to 0
+        waitFor(Phase.STUCK, 20_000)
+        assertTrue("Black queen beside a1 stands on the edge" in status.text.en, status.text.en)
+        assertEquals(1, board.targets, "one refusal is enough")
+        board.beside[32] = 254 to 143
+        assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "no Retry needed: $status")
     }
 
     /** The board itself may park pieces close together, so this counts only after the motors refused. */
@@ -276,7 +289,7 @@ class BridgeTest {
         waitFor(Phase.NO_POSITION, 120_000)
         assertEquals(5, board.opens, "four fresh connections, then an explanation on the screen")
         run(16_000)
-        assertTrue("does not answer" in status.text.en, "$status")
+        assertTrue("does not answer" in status.full.en, "$status")
         board.neverReports = false
         waitFor(Phase.IN_SYNC, 5_000)
         assertEquals(5, board.opens, "a board that wakes up late needs no new connection")
@@ -319,6 +332,65 @@ class BridgeTest {
         waitFor(Phase.IN_SYNC)
         assertEquals(start, board.pieces)
         pageHas()
+    }
+
+    @Test fun illegalMoveIsExplainedInLargeLettersUntilThePieceIsBack() = ready(Table(10)).run {
+        val start = page.placement
+        for (round in 1..2) {
+            byHand(Placement(without(start, 52).cells.replaceRange(28, 29, "P"))) // e2 to e5
+            assertTrue(run(1_500) { bridge.screen.notice?.headline?.es == "Jugada no permitida" }, "round $round: ${bridge.screen}")
+            val opened = world.now
+            waitFor(Phase.MOVING)
+            run(200)
+            assertNotNull(bridge.screen.notice, "the board still works")
+            assertTrue(run(15_000) { bridge.screen.notice == null })
+            assertEquals(Phase.IN_SYNC, status.phase)
+            assertTrue(world.now - opened >= 4_000, "time to read it")
+        }
+    }
+
+    @Test fun noticeStaysUntilTheUserHasPutThePieceBack() = ready(Table(10)).run {
+        val start = page.placement
+        byHand(without(start, 52))
+        assertTrue(run(10_000) { bridge.screen.notice?.headline?.en == "A piece is missing" })
+        run(60_000)
+        assertNotNull(bridge.screen.notice)
+        byHand(start)
+        assertEquals(null, bridge.screen.notice)
+
+        byHand(without(start, 52))
+        assertTrue(run(10_000) { bridge.screen.notice != null })
+        bridge.closeNotice()
+        run(20_000)
+        assertEquals(null, bridge.screen.notice, "closed stays closed")
+        assertTrue(bridge.screen.noticeClosed)
+        byHand(start)
+        run(500)
+        assertFalse(bridge.screen.noticeClosed)
+        byHand(without(start, 52))
+        assertTrue(run(10_000) { bridge.screen.notice != null }, "a new problem opens it again")
+    }
+
+    @Test fun retryInVainOpensTheNoticeAgain() = ready(Table(4)).run {
+        board.stickTargets = 9
+        userPlays(move("e2e4"))
+        repeat(2) {
+            waitFor(Phase.STUCK)
+            assertTrue(run(2_000) { bridge.screen.notice?.phase == Phase.STUCK }, "round $it")
+            bridge.closeNotice()
+            run(10_000)
+            assertEquals(null, bridge.screen.notice)
+            bridge.retry(world.now)
+            waitFor(Phase.MOVING)
+        }
+    }
+
+    @Test fun slidingPieceShowsNoNotice() = ready(Table(10)).run {
+        val start = page.placement
+        byHand(without(start, 52), Placement(without(start, 52).cells.replaceRange(28, 29, "P")), pause = 900)
+        byHand(page.position.play(move("e2e4")).placement)
+        assertFalse(run(10_000) { bridge.screen.notice != null })
+        assertEquals("e2e4", page.userMoves.first().toString())
     }
 
     @Test fun slidingPieceDoesNotStopEarly() = ready(Table(11)).run {

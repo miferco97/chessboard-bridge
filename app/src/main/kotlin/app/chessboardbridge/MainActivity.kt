@@ -35,6 +35,7 @@ import androidx.core.view.WindowInsetsCompat
 import app.chessboardbridge.core.Link
 import app.chessboardbridge.core.Phase
 import app.chessboardbridge.core.Screen
+import app.chessboardbridge.core.Status
 import java.io.File
 
 class MainActivity : Activity() {
@@ -76,6 +77,9 @@ class MainActivity : Activity() {
         setContentView(root)
         findViewById<View>(R.id.menu).setOnClickListener(::showMenu)
         findViewById<View>(R.id.bar).setOnClickListener { showBoardPage() }
+        for (id in listOf(R.id.notice, R.id.noticeClose)) findViewById<View>(id).setOnClickListener { app.bridge.closeNotice() }
+        findViewById<View>(R.id.noticeRetry).setOnClickListener { app.bridge.retry(app.now) }
+        if (wide) findViewById<View>(R.id.notice).layoutParams.width = (460 * resources.displayMetrics.density).toInt()
         showLog()
     }
 
@@ -247,7 +251,8 @@ class MainActivity : Activity() {
         val code = app.language.code
         val ready = screen.link == Link.READY
         val bad = screen.isProblem
-        findViewById<View>(R.id.chip).showStatus(screen, code)
+        findViewById<View>(R.id.chip).showStatus(screen, code, short = true)
+        showNotice(screen.notice, code)
         // Only a problem fills the whole line with colour.
         findViewById<View>(R.id.bar).setBackgroundColor(getColor(if (bad) R.color.bad else R.color.chrome))
         findViewById<ImageView>(R.id.link).run {
@@ -275,23 +280,40 @@ class MainActivity : Activity() {
             }
         }
         val action = findViewById<Button>(R.id.action)
-        val canRetry = screen.link == Link.WAITING || screen.status.phase in setOf(Phase.STUCK, Phase.WRONG, Phase.PAUSED)
+        // The notice has its own button.
+        val canRetry = screen.link == Link.WAITING || screen.status.phase == Phase.PAUSED || screen.status.canRetry && screen.noticeClosed
         when {
             screen.link == Link.OFF -> action.offer(R.string.connect, ::connect)
             screen.status.phase == Phase.MOVING -> action.offer(R.string.stop) { app.bridge.stop(app.now) }
             canRetry -> action.offer(R.string.retry) { app.bridge.retry(app.now) }
             else -> action.visibility = View.GONE
         }
+        // On a phone the name of a problem and its button need the whole line.
+        val tight = bad && !wide && action.visibility == View.VISIBLE
+        findViewById<View>(R.id.link).visibility = if (tight) View.GONE else View.VISIBLE
+        if (tight) findViewById<View>(R.id.battery).visibility = View.GONE
         val strong = screen.link == Link.OFF || bad
         action.backgroundTintList = getColorStateList(if (strong) R.color.maple else R.color.surface)
         action.setTextColor(getColor(if (strong) R.color.chrome else R.color.text))
         // On a phone there is no space for this beside a button or a problem.
         val weak = screen.weakPieces.size.takeIf { ready && !bad } ?: 0
-        val space = resources.configuration.screenWidthDp >= 600 || action.visibility == View.GONE
+        val space = wide || action.visibility == View.GONE
         findViewById<TextView>(R.id.details).run {
             visibility = if (weak > 0 && space) View.VISIBLE else View.GONE
             text = words.resources.getQuantityString(R.plurals.weak_pieces, weak, weak)
         }
+    }
+
+    private val wide get() = resources.configuration.screenWidthDp >= 600
+
+    private val Status.canRetry get() = phase == Phase.STUCK || phase == Phase.WRONG
+
+    private fun showNotice(notice: Status?, code: String) {
+        findViewById<View>(R.id.notice).visibility = if (notice == null) View.GONE else View.VISIBLE
+        if (notice == null) return
+        findViewById<TextView>(R.id.noticeHeadline).put(notice.headline!![code])
+        findViewById<TextView>(R.id.noticeText).put(notice.text[code])
+        findViewById<View>(R.id.noticeRetry).visibility = if (notice.canRetry && !notice.boardRepairs) View.VISIBLE else View.GONE
     }
 
     private fun Button.offer(text: Int, run: () -> Unit) {

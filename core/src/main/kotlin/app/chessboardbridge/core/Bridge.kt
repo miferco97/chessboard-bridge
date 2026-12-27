@@ -17,6 +17,10 @@ data class Screen(
     val mode: Mode? = null,
     val status: Status = Status(Phase.NO_PAGE, Text("Open a game on chess.com.", "Abre una partida en chess.com.")),
     val sight: Sight = Sight(),
+    /** The problem to show in large letters over the page. */
+    val notice: Status? = null,
+    /** The present problem was shown, and the user has closed it. */
+    val noticeClosed: Boolean = false,
 ) {
     val weakPieces get() = pieces.filter { it.percent != null && it.percent < 20 }
 }
@@ -32,6 +36,7 @@ class Bridge(
 ) : BoardDriver.Listener, GameCore.Output {
     val driver = BoardDriver(radio, journal, this, linkTiming)
     private val core = GameCore(this, timing)
+    private val notice = Notice()
     private var logPiecesAt = 0L
 
     var screen = Screen()
@@ -49,6 +54,17 @@ class Bridge(
     fun tick(now: Long) {
         driver.tick(now)
         core.tick(now)
+        showNotice(notice.update(screen.status, now))
+    }
+
+    fun closeNotice() {
+        notice.close()
+        showNotice(null)
+    }
+
+    private fun showNotice(next: Status?) {
+        val closed = notice.isClosed(screen.status)
+        if (next != screen.notice || closed != screen.noticeClosed) screen = screen.copy(notice = next, noticeClosed = closed)
     }
 
     fun onPage(page: Page, now: Long) {

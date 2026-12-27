@@ -247,6 +247,33 @@ class AppTest {
         assertEquals(emptyList<Throwable>(), errors)
     }
 
+    @Test fun problemIsShownInLargeLettersAndClosesWithATouch() {
+        allow()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        app.getSharedPreferences("board", Context.MODE_PRIVATE).edit().putString("address", ADDRESS).commit()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        fun view(id: Int) = activity.findViewById<View>(id)
+        view(R.id.action).performClick()
+        val gatt = serve(0)
+        report(gatt)
+        for (closer in listOf(R.id.notice, R.id.noticeClose)) {
+            app.bridge.onPage(Page(Mode.BOT, "$start w KQkq - 0 1", userIsWhite = true), app.now)
+            pass(1_000)
+            assertEquals(View.GONE, view(R.id.notice).visibility)
+            report(gatt, start.replace("PPPPPPPP", "PPPP1PPP"))
+            pass(5_000)
+            assertEquals(View.VISIBLE, view(R.id.notice).visibility)
+            assertEquals("A piece is missing", activity.findViewById<TextView>(R.id.noticeHeadline).text.toString())
+            assertEquals("A piece is missing", activity.findViewById<TextView>(R.id.status).text.toString())
+            assertEquals(listOf(View.VISIBLE, View.GONE), listOf(R.id.noticeRetry, R.id.action).map { view(it).visibility })
+            view(closer).performClick()
+            assertEquals("then the line offers the button", listOf(View.GONE, View.VISIBLE), listOf(R.id.notice, R.id.action).map { view(it).visibility })
+            report(gatt)
+            pass(1_000)
+        }
+        app.disconnect()
+    }
+
     @Test fun boltShowsOnlyWhileTheBoardCharges() {
         allow()
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
@@ -391,9 +418,9 @@ class AppTest {
         )
     }
 
-    private fun report(gatt: BluetoothGatt) {
+    private fun report(gatt: BluetoothGatt, pieces: String = start) {
         val item = gatt.services.flatMap { it.characteristics }.first { it.uuid == UUID.fromString(MoveProtocol.POSITION_NOTIFY) }
-        val board = MoveProtocol.target(Placement.fromFen(start)!!).copyOfRange(2, 34)
+        val board = MoveProtocol.target(Placement.fromFen(pieces)!!).copyOfRange(2, 34)
         shadowOf(gatt).gattCallback.onCharacteristicChanged(gatt, item, byteArrayOf(1, 0x24) + board + ByteArray(4))
     }
 

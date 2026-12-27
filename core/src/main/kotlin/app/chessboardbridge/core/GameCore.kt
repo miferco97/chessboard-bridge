@@ -26,7 +26,19 @@ data class Page(
 
 enum class Phase { OFFLINE, NO_PAGE, NO_GAME, PAGE_CHANGED, ASKING, NO_POSITION, PAUSED, MOVING, STUCK, SENDING, REFUSED, IN_SYNC, BAD_PLACE, USER_MOVING, WRONG, OVER }
 
-data class Status(val phase: Phase, val text: Text, val yourTurn: Boolean = false)
+/**
+ * [headline] names a problem in a few words, and [text] then says what to do. Without a problem it is null.
+ * [boardRepairs]: the board solves the problem itself, so the user only needs to know.
+ */
+data class Status(
+    val phase: Phase,
+    val text: Text,
+    val yourTurn: Boolean = false,
+    val headline: Text? = null,
+    val boardRepairs: Boolean = false,
+) {
+    val full get() = headline?.let { Text("$it. $text", "${it.es}. ${text.es}") } ?: text
+}
 
 /**
  * Times in milliseconds. The motion times come from a real board.
@@ -59,6 +71,8 @@ data class Timing(
     /** How often the board is asked where its pieces stand, at rest and after something looked wrong. */
     val placesEvery: Long = 3_000,
     val placesAgain: Long = 1_000,
+    /** The board answers in 0.3 s. */
+    val placesAnswer: Long = 1_000,
 ) {
     val takeBack get() = moveDelay + moveRestore
 }
@@ -161,6 +175,9 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     /** Seen in the last answer. It counts only when a later answer repeats it: a hand may carry the piece. */
     private var suspect: PlaceProblem? = null
     private var suspectSince = 0L
+
+    /** The motors refused, and the board was asked for the reason. Until then no new try starts. */
+    private var reasonUntil = 0L
     private var problem: PlaceProblem? = null
     private var pending: Pending? = null
     private var refused: Move? = null
@@ -212,9 +229,11 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         // During a motion the board repeats the old places.
         if (motion != null) return
         val found = Places(pieces).problem(want, turned, refused = attempts > 0)
-        if (found?.piece != suspect?.piece) {
-            suspectSince = now
-        } else if (now - suspectSince >= timing.placesAgain) {
+        // A refusal and a bad place together are sure. Else the same answer must come twice.
+        val sure = found != null && now < reasonUntil
+        reasonUntil = 0
+        if (found?.piece != suspect?.piece) suspectSince = now
+        if (sure || found?.piece == suspect?.piece && now - suspectSince >= timing.placesAgain) {
             if (found?.piece != problem?.piece) output.journal("places: ${found?.text ?: "good again"}")
             if (found == null && problem != null) attempts = 0
             problem = found
@@ -361,17 +380,22 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
                     Phase.PAGE_CHANGED,
                     page.missing.joinToString().let {
                         Text(
-                            "chess.com has changed, so this app needs an update ($it).",
-                            "chess.com ha cambiado y esta aplicación necesita una actualización ($it).",
+                            "This app needs an update ($it).",
+                            "Esta aplicación necesita una actualización ($it).",
                         )
                     },
+                    headline = Text("chess.com has changed", "chess.com ha cambiado"),
                 )
             page.mode == Mode.UNKNOWN -> return show(Phase.NO_GAME, Text("The board does not work with this page.", "El tablero no funciona con esta página."))
             want == null -> return show(Phase.NO_GAME, Text("Waiting for a game on this page.", "Esperando una partida en esta página."))
             !linkReady -> return show(Phase.OFFLINE, Text("The board is not connected", "El tablero no está conectado"))
             board == null && now - forgottenAt < timing.motionLimit ->
                 return show(Phase.ASKING, Text("Waiting for the board", "Esperando al tablero"))
-            board == null -> return show(Phase.NO_POSITION, Text("The board does not answer. Lift a piece and put it back.", "El tablero no responde. Levanta una pieza y vuelve a ponerla."))
+            board == null -> return show(
+                Phase.NO_POSITION,
+                Text("Lift a piece and put it back.", "Levanta una pieza y vuelve a ponerla."),
+                headline = Text("The board does not answer", "El tablero no responde"),
+            )
         }
         if (motionRunning(board, want, now)) return
         if (nextPuzzle && page.solved && !nextAsked && now - solvedAt >= timing.nextPuzzle) {
@@ -434,7 +458,13 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
             return true
         }
-        val verdict = if (boardSince > motion.sentAt) "stopped part way" else "nothing moved"
+        val refused = boardSince <= motion.sentAt
+        if (refused) {
+            reasonUntil = now + timing.placesAnswer
+            piecesAskedAt = now
+            output.askPieces()
+        }
+        val verdict = if (refused) "nothing moved" else "stopped part way"
         output.journal("target NOT reached: $verdict after ${now - motion.sentAt} ms, try $attempts: ${describe(board, view(motion.target))}")
         // The motors may still start late for an old target. Confirm the new one, even if it looks right.
         if (motion.target != view(want)) driveAnyway = true
@@ -481,7 +511,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         when {
             page.solved -> show(Phase.OVER, Text("Puzzle solved", "Problema resuelto"))
             page.over -> show(Phase.OVER, Text("Game over", "Partida terminada"))
-            problem != null -> show(Phase.BAD_PLACE, problem.text)
+            problem != null -> show(Phase.BAD_PLACE, problem.text, headline = Text("A piece is in a bad place", "Hay una pieza mal colocada"))
             page.mode == Mode.PEOPLE && page.userIsWhite == null ->
                 show(Phase.IN_SYNC, Text("Waiting for your game to start", "Esperando a que empiece tu partida"))
             candidates.isEmpty() -> show(Phase.IN_SYNC, Text("Waiting for the opponent", "Esperando al rival"))
@@ -537,17 +567,19 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
                         "Esto aún no es una jugada. Falta: ${it.es}. Pulsa Reintentar para devolver las piezas a su sitio.",
                     )
                 },
+                headline = Text("A piece is missing", "Falta una pieza"),
             )
         }
-        val problem = refused?.let { Text("chess.com did not accept $it", "chess.com no ha aceptado $it") }
-            ?: Text("This move is not allowed", "Esta jugada no está permitida")
         if (now - maxOf(boardSince, wantSince, refusedAt) < timing.takeBack) {
             return show(
                 if (refused != null) Phase.REFUSED else Phase.WRONG,
-                Text("$problem. The board will take it back.", "${problem.es}. El tablero la va a deshacer."),
+                refused?.let { Text("chess.com did not accept $it. The board puts the piece back.", "chess.com no ha aceptado $it. El tablero devuelve la pieza.") }
+                    ?: Text("The board puts the piece back.", "El tablero devuelve la pieza."),
+                headline = Text("Move not allowed", "Jugada no permitida").takeIf { refused == null } ?: Text("Move not accepted", "Jugada no aceptada"),
+                boardRepairs = true,
             )
         }
-        output.journal("$problem: taking back ${describe(board, want)}")
+        output.journal("${refused?.let { "chess.com did not accept $it" } ?: "move not allowed"}: taking back ${describe(board, want)}")
         drive(board, want, now)
     }
 
@@ -572,6 +604,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         if (handAtWork && !asked && now - boardSince < timing.takeBack) {
             return show(Phase.USER_MOVING, Text("Waiting until nobody touches the pieces", "Esperando a que nadie toque las piezas"))
         }
+        if (now < reasonUntil) return show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
         val problem = problem
         if (attempts >= timing.motionTries || attempts > 0 && problem != null) {
             light(want.diff(board).associateWith { Light.RED })
@@ -579,6 +612,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
                 Phase.STUCK,
                 problem?.let { Text("The board cannot move the pieces. ${it.text}", "El tablero no puede mover las piezas. ${it.text.es}") }
                     ?: describe(board, want).let { Text("The board could not finish. Finish by hand: $it.", "El tablero no ha podido terminar. Termina a mano: ${it.es}.") },
+                headline = Text("The board is stuck", "El tablero está atascado"),
             )
         }
         attempts++
@@ -640,10 +674,10 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         output.lights(onBoard)
     }
 
-    private fun show(phase: Phase, text: Text, yourTurn: Boolean = false) {
-        val status = Status(phase, text, yourTurn)
+    private fun show(phase: Phase, text: Text, yourTurn: Boolean = false, headline: Text? = null, boardRepairs: Boolean = false) {
+        val status = Status(phase, text, yourTurn, headline, boardRepairs)
         if (status == shownStatus) return
-        if (phase != shownStatus?.phase) output.journal("$phase: $text")
+        if (phase != shownStatus?.phase) output.journal("$phase: ${status.full}")
         shownStatus = status
         output.status(status)
     }
