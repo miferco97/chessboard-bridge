@@ -1,0 +1,169 @@
+/*
+ * Reads the chess.com board and plays the user's moves on it.
+ * This is the only file that knows how chess.com works. When chess.com changes, repair it here.
+ *
+ * To the app:   {type: 'page', ...} on each change and every 4 s, {type: 'probe'}, {type: 'played'}
+ * From the app: {type: 'play', from, to, promotion, attempt}
+ */
+(function () {
+  'use strict';
+  const app = window.moveBridge;
+  if (window.top !== window || !app || window.moveBridgeVersion) return;
+  window.moveBridgeVersion = 1;
+
+  const BOARDS = 'wc-chess-board, chess-board';
+  const REQUIRED = ['getFEN', 'move'];
+  const HEARTBEAT = 4000;
+  const GRACE = 6000; // a new board needs some time to load
+
+  // First match wins. An address that is not listed never sends moves.
+  const MODES = [
+    [/^\/(puzzles\/battle|play\/online|game\/(live|daily|\d)|live(\/|$)|daily(\/|$))/, 'PEOPLE'],
+    [/^\/(play|game)\/(computer|coach)/, 'BOT'],
+    [/^\/(puzzles|daily-chess-puzzle)(\/|$)/, 'PUZZLE'],
+    [/^\/(lessons|learn)(\/|$)/, 'LESSON'],
+    [/^\/analysis(\/|$)/, 'ANALYSIS'],
+  ];
+  const MAY_SEND = ['BOT', 'PUZZLE', 'LESSON', 'ANALYSIS'];
+
+  const post = (message) => app.postMessage(JSON.stringify(message));
+  const attempt = (read, fallback) => {
+    try {
+      const value = read();
+      return value === undefined || value === null ? fallback : value;
+    } catch (error) {
+      return fallback;
+    }
+  };
+
+  function mode() {
+    const path = location.pathname.replace(/^\/[a-z]{2}([-_][A-Za-z]{2})?(?=\/)/, '');
+    const found = MODES.find(([pattern]) => pattern.test(path));
+    return found ? found[1] : 'UNKNOWN';
+  }
+
+  /** The largest visible board. Some pages also show small preview boards. */
+  function findBoard() {
+    let best = null;
+    let bestWidth = 0;
+    for (const element of document.querySelectorAll(BOARDS)) {
+      const width = element.getBoundingClientRect().width;
+      if (width > bestWidth) {
+        best = element;
+        bestWidth = width;
+      }
+    }
+    return best;
+  }
+
+  const watched = new WeakSet();
+  const probed = new Set();
+  let seenBoard = null;
+  let seenSince = 0;
+  let last = '';
+  let lastTime = 0;
+
+  function snapshot() {
+    const current = mode();
+    const page = { type: 'page', mode: current, fen: null, side: 0, flipped: false, over: false, raw: '', missing: [] };
+    const board = findBoard();
+    if (board !== seenBoard) {
+      seenBoard = board;
+      seenSince = Date.now();
+    }
+    if (!board) return page;
+    const game = board.game;
+    const missing = game ? REQUIRED.filter((name) => typeof game[name] !== 'function') : ['game'];
+    if (missing.length) {
+      if (Date.now() - seenSince > GRACE) page.missing = missing;
+      return page;
+    }
+    watch(game);
+    probe(current, game);
+    page.fen = attempt(() => String(game.getFEN()), null);
+    page.side = Number(attempt(() => game.getPlayingAs(), 0)) || 0; // 1 white, 2 black
+    page.flipped = Boolean(attempt(() => game.getOptions().flipped, board.classList.contains('flipped')));
+    page.over = Boolean(attempt(() => game.getPositionInfo().gameOver, false));
+    page.raw = String(attempt(() => game.getMode().name, ''));
+    return page;
+  }
+
+  /** Events make the app fast. The timer below still works when they disappear. */
+  function watch(game) {
+    if (watched.has(game)) return;
+    watched.add(game);
+    for (const name of ['Move', 'Undo', 'Load', 'ResetGame', 'ModeChanged', 'UpdateOptions']) {
+      attempt(() => game.on(name, () => setTimeout(check, 0)));
+    }
+  }
+
+  /** Once per mode: which functions exist. This shows what changed when something breaks. */
+  function probe(current, game) {
+    if (probed.has(current)) return;
+    probed.add(current);
+    const names = new Set();
+    for (let object = game; object && object !== Object.prototype; object = Object.getPrototypeOf(object)) {
+      Object.getOwnPropertyNames(object).forEach((name) => names.add(name));
+    }
+    post({ type: 'probe', mode: current, names: [...names].sort().slice(0, 200) });
+  }
+
+  function check() {
+    const text = JSON.stringify(snapshot());
+    const now = Date.now();
+    if (text === last && now - lastTime < HEARTBEAT) return;
+    last = text;
+    lastTime = now;
+    app.postMessage(text);
+  }
+
+  function play(order) {
+    const done = (how, error) => post({ type: 'played', how, error });
+    if (!MAY_SEND.includes(mode())) return done('refused', 'this mode never sends moves');
+    const board = findBoard();
+    if (!board || !board.game) return done('refused', 'no board');
+    const byTouch = order.attempt > 1 && !order.promotion;
+    let error = '';
+    try {
+      if (byTouch) {
+        touch(board, 'pointerdown', order.from);
+        touch(board, 'pointerup', order.to);
+      } else {
+        // Without userGenerated the move shows here but does not reach the other side.
+        const move = { from: order.from, to: order.to, animate: false, userGenerated: true };
+        if (order.promotion) move.promotion = order.promotion;
+        board.game.move(move);
+      }
+    } catch (problem) {
+      error = String(problem);
+    }
+    done(byTouch ? 'touch' : 'move', error);
+    setTimeout(check, 0);
+  }
+
+  function touch(board, type, square) {
+    const box = board.getBoundingClientRect();
+    const size = box.width / 8;
+    const flipped = Boolean(attempt(() => board.game.getOptions().flipped, false));
+    let file = square.charCodeAt(0) - 97;
+    let row = 8 - Number(square[1]);
+    if (flipped) {
+      file = 7 - file;
+      row = 7 - row;
+    }
+    board.dispatchEvent(new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: box.left + (file + 0.5) * size,
+      clientY: box.top + (row + 0.5) * size,
+    }));
+  }
+
+  app.onmessage = (event) => {
+    const order = attempt(() => JSON.parse(event.data), {});
+    if (order.type === 'play') play(order);
+  };
+  setInterval(check, 300);
+  document.addEventListener('visibilitychange', check);
+})();

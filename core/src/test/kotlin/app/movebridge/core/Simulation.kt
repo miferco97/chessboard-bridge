@@ -1,0 +1,250 @@
+package app.movebridge.core
+
+import java.util.PriorityQueue
+import kotlin.random.Random
+
+/** Virtual time. Nothing here waits for real. */
+class World {
+    private class Event(val at: Long, val order: Int, val action: () -> Unit)
+
+    private val events = PriorityQueue<Event>(compareBy({ it.at }, { it.order }))
+    private var order = 0
+    var now = 1_000L
+        private set
+
+    fun after(delay: Long, action: () -> Unit) { events.add(Event(now + delay, order++, action)) }
+
+    fun run(duration: Long, eachStep: () -> Unit) {
+        val end = now + duration
+        while (now < end) {
+            now += 20
+            while (events.isNotEmpty() && events.peek().at <= now) events.poll().action()
+            eachStep()
+        }
+    }
+}
+
+/** A Chessnut Move as documented: it speaks bytes, is silent while moving, and can misbehave. */
+class SimBoard(private val world: World, private val streams: Boolean, reversed: Boolean = false) : Radio {
+    lateinit var driver: BoardDriver
+    var pieces = Placement.fromFen(START)!!.let { if (reversed) it.rotated() else it }
+        private set
+    var reachable = true
+    var ignoreTargets = 0
+    var stickTargets = 0
+    var neverReports = false
+    var problem: String? = null
+    /** Extra time of the next motions. A real promotion with a capture took about 10 s. */
+    var extraTime = 0L
+    /** The board still reports the old position until its motors start. The real board needed about 0.1 s. */
+    var startDelay = 0L
+    var targets = 0
+        private set
+    var opens = 0
+        private set
+    val lights = mutableListOf<String>()
+
+    private var connection = 0
+    private var open = false
+    private var reports = false
+    private var moving = false
+    private var busy = false
+
+    override fun open() {
+        opens++
+        val mine = ++connection
+        world.after(if (reachable) 400 else 6_000) {
+            if (mine != connection) return@after
+            if (!reachable) return@after driver.onLost("board not found", world.now)
+            open = true
+            reports = false
+            driver.onOpened("simulated", world.now)
+        }
+    }
+
+    override fun close() { connection++; open = false }
+
+    fun drop() {
+        if (!open) return
+        close()
+        driver.onLost("link lost", world.now)
+    }
+
+    override fun write(data: ByteArray, withReply: Boolean): Boolean {
+        if (!open) return false
+        val mine = connection
+        world.after(30) {
+            if (mine != connection) return@after
+            driver.onWritten(true, world.now)
+            handle(data)
+        }
+        return true
+    }
+
+    private fun handle(data: ByteArray) = when {
+        data.contentEquals(MoveProtocol.ENABLE_REPORTS) -> { reports = !neverReports; report() }
+        data.contentEquals(MoveProtocol.ASK_BATTERY) -> driver.onResponseData(byteArrayOf(0x41, 3, 0x0C, 0, 80), world.now)
+        data.contentEquals(MoveProtocol.ASK_PIECES) -> {
+            driver.onResponseData(byteArrayOf(0x41, 0x89.toByte(), 0x0B) + ByteArray(136) { 90 }, world.now)
+        }
+        data[0] == 0x42.toByte() && !data.contentEquals(MoveProtocol.STOP) -> move(MoveProtocol.decodePlacement(data, 2))
+        data[0] == 0x43.toByte() -> { lights += data.hex(); Unit }
+        else -> Unit
+    }
+
+    private fun move(target: Placement) {
+        targets++
+        if (ignoreTargets > 0) { ignoreTargets--; return }
+        if (busy) problem = "a new target arrived while the pieces were moving"
+        val squares = pieces.diff(target)
+        busy = true
+        world.after(startDelay) { moving = true }
+        val stuck = stickTargets > 0 && squares.isNotEmpty()
+        if (stuck) stickTargets--
+        world.after(startDelay + 900 + 100L * squares.size + extraTime) {
+            moving = false
+            busy = false
+            pieces = if (stuck) Placement(pieces.cells.replaceRange(squares[0], squares[0] + 1, EMPTY.toString())) else target
+            report()
+        }
+    }
+
+    /** A person changes the pieces. */
+    fun hand(next: Placement) { pieces = next; report() }
+
+    fun step() { if (streams && world.now % 100 == 0L) report() }
+
+    private fun report() {
+        if (!open || !reports || moving) return
+        val target = MoveProtocol.target(pieces)
+        driver.onPositionData(byteArrayOf(1, 0x24) + target.copyOfRange(2, 34) + ByteArray(4), world.now)
+    }
+}
+
+/** A bot game on a page. The user plays white or black. */
+class SimPage(private val world: World, private val random: Random, private val userIsWhite: Boolean, val mode: Mode = Mode.BOT) : PagePort {
+    lateinit var bridge: Bridge
+    var position = Position.fromFen(START)!!
+        private set
+    val userMoves = mutableListOf<Move>()
+    var refuse = 0
+    var calls = 0
+        private set
+    private val rights = "KQkq"
+
+    val placement get() = position.placement
+    val usersTurn get() = position.whiteToMove == userIsWhite
+
+    override fun play(move: Move, attempt: Int) {
+        calls++
+        world.after(80) {
+            if (refuse > 0) { refuse--; return@after }
+            if (!usersTurn || move !in position.legalMoves()) return@after
+            userMoves += move
+            advance(move)
+        }
+    }
+
+    /** The user plays with a finger on the screen. */
+    fun touch(move: Move) = advance(move)
+
+    private fun advance(move: Move) {
+        position = position.play(move)
+        publish()
+        if (!usersTurn) world.after(random.nextLong(20, 3_000)) { reply() }
+    }
+
+    fun reply() {
+        val moves = position.legalMoves()
+        if (!usersTurn && moves.isNotEmpty()) advance(moves.random(random))
+    }
+
+    fun publish() {
+        val side = if (position.whiteToMove) "w" else "b"
+        bridge.onPage(Page(mode, fen(side), userIsWhite, flipped = !userIsWhite, over = position.legalMoves().isEmpty()), world.now)
+    }
+
+    private fun fen(side: String): String {
+        // Castling and en passant are read back from the position's own legal moves.
+        val castling = rights.filter { right -> canCastle(right) }.ifEmpty { "-" }
+        val passing = position.legalMoves().firstOrNull(position::isEnPassant)?.let { squareName(it.to) } ?: "-"
+        return "${placement.toFen()} $side $castling $passing 0 1"
+    }
+
+    private fun canCastle(right: Char): Boolean {
+        if (right.isUpperCase() != position.whiteToMove) return false
+        return position.legalMoves().any { position.isCastling(it) && (it.to > it.from) == (right.lowercaseChar() == 'k') }
+    }
+}
+
+/** [reversed]: the white pieces stand on the far side of the physical board. */
+class Table(
+    seed: Int,
+    userIsWhite: Boolean = true,
+    streams: Boolean = true,
+    mode: Mode = Mode.BOT,
+    private val reversed: Boolean = false,
+) {
+    val world = World()
+    val random = Random(seed)
+    val board = SimBoard(world, streams, reversed)
+    val page = SimPage(world, random, userIsWhite, mode)
+    val journal = mutableListOf<String>()
+    val bridge = Bridge(board, page, { source, text -> journal += "${world.now} $source $text" }, onScreen = {})
+    private var beat = 0L
+
+    val status get() = bridge.screen.status
+    /** A position as it stands on the physical board. */
+    fun view(placement: Placement) = if (reversed) placement.rotated() else placement
+
+    init {
+        board.driver = bridge.driver
+        page.bridge = bridge
+    }
+
+    fun run(ms: Long, until: () -> Boolean = { false }): Boolean {
+        val end = world.now + ms
+        while (world.now < end) {
+            board.problem?.let { error("$it\n${journal.takeLast(30).joinToString("\n")}") }
+            if (until()) return true
+            world.run(20) {
+                board.step()
+                if (world.now - beat >= 5_000) { beat = world.now; page.publish() }
+                if (world.now % 100 == 0L) bridge.tick(world.now)
+            }
+        }
+        return until()
+    }
+
+    fun start() {
+        bridge.driver.connect(world.now)
+        page.publish()
+    }
+
+    fun waitFor(phase: Phase, ms: Long = 60_000) =
+        check(run(ms) { status.phase == phase }) { "expected $phase, got $status\n${journal.takeLast(25).joinToString("\n")}" }
+
+    /** Moves pieces step by step, as a hand does. */
+    fun byHand(vararg steps: Placement, pause: Long = 250) = steps.forEach { board.hand(view(it)); run(pause) }
+
+    fun without(placement: Placement, square: Int) = Placement(placement.cells.replaceRange(square, square + 1, "."))
+
+    fun move(text: String) = page.position.legalMoves().first { it.toString() == text }
+
+    /** Lifts the piece, removes a captured piece, and puts the piece down. */
+    fun userPlays(move: Move, complete: Boolean = true) {
+        val before = page.position
+        val lifted = without(before.placement, move.from)
+        var after = before.play(move).placement
+        if (!complete) after = when {
+            before.isCastling(move) -> {
+                val (rookFrom, rookTo) = before.castlingRook(move)
+                Placement(after.cells.toCharArray().also { it[rookFrom] = it[rookTo]; it[rookTo] = EMPTY }.concatToString())
+            }
+            move.promotion != null ->
+                Placement(after.cells.toCharArray().also { it[move.to] = before.placement[move.from] }.concatToString())
+            else -> after
+        }
+        byHand(lifted, without(lifted, move.to), after)
+    }
+}

@@ -1,0 +1,15 @@
+# Local session data of development tools
+.devenv/
+.claude_local/
+.vscode-server/
+# Build output and caches
+.cache/
+.gradle/
+.kotlin/
+build/
+local.properties
+# Signing keys and device captures
+*.jks
+*.keystore
+bugreport*.zip
+logs/

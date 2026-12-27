@@ -1,0 +1,63 @@
+#!/bin/bash
+# Build, test and install from the Docker container. Usage: ./dev <command>
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+export USERNAME="${USERNAME:-$USER}"
+
+APK=app/build/outputs/apk/debug/app-debug.apk
+
+run() { docker exec -u "$(id -u):$(id -g)" -e HOME="$PWD/.cache/home" chessnut_app "$@"; }
+# USB devices belong to root, so adb runs as root and keeps its key in the project cache.
+# With a phone and the emulator together, choose one: ANDROID_SERIAL=emulator-5554 ./dev install
+phone() { docker exec -e HOME="$PWD/.cache/adb" -e ANDROID_SERIAL chessnut_app adb "$@"; }
+
+# Opens a virtual phone on the desktop. It lives in the container and has no real Bluetooth board.
+emulator() {
+    export ANDROID_SERIAL=emulator-5554
+    local started=
+    until phone get-state > /dev/null 2>&1; do
+        # A phone that was just closed can need two minutes to end.
+        if ! docker exec chessnut_app pgrep -f 'emulator/|avdmanager' > /dev/null; then
+            [ -z "$started" ] || { docker exec chessnut_app tail -n 20 /avd/emulator.log; return 1; }
+            started=yes
+            start_emulator
+        fi
+        sleep 2
+    done
+    phone wait-for-device shell 'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
+    # Its Bluetooth has no radio here, so it would crash again and again.
+    phone shell svc bluetooth disable
+}
+
+start_emulator() {
+    docker cp -q "$XAUTHORITY" chessnut_app:/tmp/xauth
+    docker exec -d -u "$(id -u):$(stat -c %g /dev/kvm)" -e HOME=/avd -e ANDROID_USER_HOME=/avd -e ANDROID_AVD_HOME=/avd \
+        -e DISPLAY -e XAUTHORITY=/tmp/xauth -w /avd chessnut_app sh -c '
+        exec > emulator.log 2>&1
+        [ -f phone.ini ] || {
+            echo no | avdmanager create avd -n phone -k "system-images;android-34;google_apis;x86_64" -d medium_phone
+            printf "hw.keyboard=yes\nhw.ramSize=2048\n" >> phone.avd/config.ini
+        }
+        exec "$ANDROID_HOME/emulator/emulator" -avd phone -gpu swiftshader_indirect -no-audio -no-snapshot -no-boot-anim -no-metrics
+        '
+}
+
+if [ -z "$(docker ps -q -f name='^chessnut_app$')" ]; then
+    mkdir -p .cache/home .cache/adb .cache/gradle .cache/android
+    docker compose -f docker-compose.yml up -d --build
+fi
+
+case "${1:-help}" in
+    test)    run gradle --console=plain :core:test :app:testDebugUnitTest && run node --test app/src/test/js/ ;;
+    build)   run gradle --console=plain :app:assembleDebug && ls -lh "$APK" ;;
+    release) run gradle --console=plain :app:assembleRelease ;;
+    install) "$0" build && phone install -r "$APK" && phone shell am start -n app.movebridge/.MainActivity ;;
+    devices) phone devices -l ;;
+    emulator) emulator ;;
+    log)     phone logcat -v time -s MoveBridge ;;
+    pull)    mkdir -p logs && phone exec-out run-as app.movebridge sh -c 'cat files/logs/*.log' > logs/device.log && wc -l logs/device.log ;;
+    adb)     shift; phone "$@" ;;
+    gradle)  shift; run gradle --console=plain "$@" ;;
+    stop)    docker compose -f docker-compose.yml stop ;;
+    *)       echo "Commands: test build install release emulator devices log pull adb gradle stop" ;;
+esac

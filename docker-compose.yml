@@ -1,0 +1,20 @@
+services:
+  chessnut_app:
+    image: chessnut_app
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chessnut_app
+    environment:
+      GRADLE_USER_HOME: /home/$USERNAME/chessnut_app/.cache/gradle
+      ANDROID_USER_HOME: /home/$USERNAME/chessnut_app/.cache/android
+    init: true
+    privileged: true
+    network_mode: host
+    working_dir: /home/$USERNAME/chessnut_app
+    volumes:
+      - /dev/bus/usb:/dev/bus/usb
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - /avd
+      - .:/home/$USERNAME/chessnut_app:rw
+    command: tail -f /dev/null
