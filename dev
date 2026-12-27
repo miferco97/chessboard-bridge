@@ -49,15 +49,27 @@ fi
 
 case "${1:-help}" in
     test)    run gradle --console=plain :core:test :app:testDebugUnitTest && run node --test app/src/test/js/ ;;
+    games)
+        # Many random games with faults, for a change of the game rules. Gradle would else repeat its last result.
+        docker exec -u "$(id -u):$(id -g)" -e HOME="$PWD/.cache/home" -e GAMES="${2:-4000}" chessnut_app \
+            gradle --console=plain :core:test --rerun --tests '*wholeGamesWithFaults'
+        grep -oh "whole games.*" core/build/test-results/test/*.xml ;;
     build)   run gradle --console=plain :app:assembleDebug && ls -lh "$APK" ;;
     release) run gradle --console=plain :app:assembleRelease ;;
-    install) "$0" build && phone install -r "$APK" && phone shell am start -n app.movebridge/.MainActivity ;;
+    install) "$0" build && phone install -r "$APK" && phone shell am start -n app.chessboardbridge/.MainActivity ;;
     devices) phone devices -l ;;
     emulator) emulator ;;
-    log)     phone logcat -v time -s MoveBridge ;;
-    pull)    mkdir -p logs && phone exec-out run-as app.movebridge sh -c 'cat files/logs/*.log' > logs/device.log && wc -l logs/device.log ;;
+    log)     phone logcat -v time -s ChessboardBridge ;;
+    demo)
+        # A simulated board instead of Bluetooth, only in the debug version. "demo off" ends it.
+        case "${2:-on}" in
+            on)  phone shell "run-as app.chessboardbridge touch files/demo; for p in SCAN CONNECT; do pm grant app.chessboardbridge android.permission.BLUETOOTH_\$p; done; am force-stop app.chessboardbridge; am start -n app.chessboardbridge/.MainActivity" ;;
+            off) phone shell "run-as app.chessboardbridge rm -f files/demo; am force-stop app.chessboardbridge" ;;
+            *)   phone shell am broadcast -a app.chessboardbridge.DEMO --es do "$2" ;;
+        esac ;;
+    pull)    mkdir -p logs && phone exec-out run-as app.chessboardbridge sh -c 'cat files/logs/*.log' > logs/device.log && wc -l logs/device.log ;;
     adb)     shift; phone "$@" ;;
     gradle)  shift; run gradle --console=plain "$@" ;;
     stop)    docker compose -f docker-compose.yml stop ;;
-    *)       echo "Commands: test build install release emulator devices log pull adb gradle stop" ;;
+    *)       echo "Commands: test games build install release emulator devices log pull demo adb gradle stop" ;;
 esac

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The level sets how full it looks, see MainActivity. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/battery_case" />
+    <item>
+        <clip android:clipOrientation="horizontal" android:drawable="@drawable/battery_fill" android:gravity="start" />
+    </item>
+</layer-list>

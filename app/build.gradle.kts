@@ -1,12 +1,12 @@
 plugins { id("com.android.application") }
 
 android {
-    namespace = "app.movebridge"
+    namespace = "app.chessboardbridge"
     compileSdk = 37
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
-        applicationId = "app.movebridge"
+        applicationId = "app.chessboardbridge"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

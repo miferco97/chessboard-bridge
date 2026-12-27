@@ -4,5 +4,5 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
-rootProject.name = "MoveBridge"
+rootProject.name = "ChessboardBridge"
 include(":core", ":app")

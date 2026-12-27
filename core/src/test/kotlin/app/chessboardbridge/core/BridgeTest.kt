@@ -1,0 +1,735 @@
+package app.chessboardbridge.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class BridgeTest {
+    private fun ready(table: Table) = table.apply { start(); waitFor(Phase.IN_SYNC); }
+
+    private fun Table.pageHas(vararg moves: String) = assertEquals(moves.toList(), page.userMoves.map { it.toString() }, journal.joinToString("\n"))
+
+    @Test fun userMoveAndReply() = ready(Table(1)).run {
+        userPlays(move("e2e4"))
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
+        pageHas("e2e4")
+        assertEquals(page.placement, board.pieces)
+        assertEquals(1, board.targets, "one command for the reply and none for the user's own move")
+    }
+
+    /** Seen on the real board: it stood the other way round and all 32 pieces changed sides. */
+    @Test fun theViewFollowsTheBoardAndNotTheOtherWay() {
+        for (white in listOf(true, false)) for (reversed in listOf(true, false)) Table(2, userIsWhite = white, reversed = reversed).run {
+            start()
+            waitFor(Phase.IN_SYNC)
+            assertEquals(0, board.targets, "white=$white reversed=$reversed")
+            if (!white) page.reply()
+            assertTrue(run(90_000) { page.usersTurn && status.phase == Phase.IN_SYNC })
+            assertEquals(view(page.placement), board.pieces)
+            val move = page.position.legalMoves().first()
+            userPlays(move)
+            assertTrue(run(30_000) { page.userMoves == listOf(move) })
+        }
+    }
+
+    @Test fun matchScreenTurnsThePiecesWithThePage() = Table(21, userIsWhite = false).run {
+        bridge.orient(true, false, world.now)
+        start()
+        waitFor(Phase.IN_SYNC)
+        assertEquals(page.placement.rotated(), board.pieces, "black stands at the bottom, as on the screen")
+        assertEquals(1, board.targets)
+        board.drop()
+        run(200)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(1, board.targets, "a new connection changes nothing")
+        bridge.turnBoard(world.now)
+        run(500)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(page.placement, board.pieces, "the user sits at the other side")
+        bridge.orient(false, false, world.now)
+        run(500)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(2, board.targets, "switched off: the view follows the pieces")
+        assertEquals(page.placement, board.pieces)
+    }
+
+    /** Seen on the real board: a new game turned the page while the pieces were still on their way. */
+    @Test fun pageTurnsDuringAMotion() = ready(Table(22)).run {
+        bridge.orient(true, false, world.now)
+        run(3_500) // the page has loaded
+        board.extraTime = 3_000
+        bridge.onPage(Page(Mode.BOT, START, userIsWhite = false, flipped = true), world.now)
+        assertTrue(run(1_000) { board.targets == 1 })
+        page.publish()
+        waitFor(Phase.IN_SYNC)
+        assertEquals(2, board.targets)
+        assertEquals(page.placement, board.pieces)
+        assertTrue(journal.none { "NOT reached" in it }, journal.takeLast(20).joinToString("\n"))
+    }
+
+    /** Seen on the real board: a captured pawn on the front edge stopped all motions. */
+    @Test fun pieceOnTheEdgeIsNamedAndTheMotionTriedAgain() {
+        for ((reversed, square) in listOf(false to "a1", true to "h8")) ready(Table(23, reversed = reversed)).run {
+            board.beside[32] = 255 to 0
+            waitFor(Phase.BAD_PLACE, 8_000)
+            assertTrue("Black queen beside $square stands on the edge. Move it " in status.text.en, status.text.en)
+            userPlays(move("e2e4"))
+            waitFor(Phase.STUCK, 20_000)
+            assertTrue("Black queen beside $square" in status.text.en, status.text.en)
+            assertEquals(1, board.targets, "one refusal is enough")
+            board.beside[32] = 254 to 143
+            assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == view(page.placement) }, "no Retry needed: $status")
+        }
+    }
+
+    /** The board itself may park pieces close together, so this counts only after the motors refused. */
+    @Test fun piecesThatTouchAreNamedAfterARefusal() = ready(Table(24)).run {
+        board.beside[15] = 1 to 110
+        board.beside[32] = 1 to 96
+        run(8_000)
+        assertEquals(Phase.IN_SYNC, status.phase)
+        userPlays(move("e2e4"))
+        waitFor(Phase.STUCK, 20_000)
+        assertTrue(run(5_000) { "The board cannot move the pieces. Black queen beside h4 is too close to the white queen." in status.text.en }, status.text.en)
+        assertTrue(
+            "El tablero no puede mover las piezas. La dama negra junto a h4 está demasiado cerca de la dama blanca. Muévela al sitio libre junto a" in status.text["es"],
+            status.text["es"],
+        )
+        board.beside[32] = 1 to 60
+        assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "no Retry needed: $status")
+    }
+
+    /** The screen shows this as a colour, so it must be right in every kind of game. */
+    @Test fun statusSaysWhoseTurnItIs() {
+        for (mode in listOf(Mode.BOT, Mode.PEOPLE)) ready(Table(28, userIsWhite = false, mode = mode)).run {
+            assertEquals(false, status.yourTurn, "$mode: $status")
+            page.reply()
+            assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && status.yourTurn }, "$mode: $status")
+        }
+    }
+
+    @Test fun spanishKnowsTheGenderOfThePieces() {
+        assertEquals("Falta un peón blanco en el tablero. Ponlo a un lado, fuera de las casillas.", PlaceTexts.missing('P').es)
+        assertEquals("El alfil negro junto a a1 está en el borde. Apártalo del borde.", PlaceTexts.onTheEdge('b', "a1", "a1").es)
+        assertEquals("La torre blanca junto a a1 está demasiado cerca del rey negro. Sepárala un poco más.", PlaceTexts.tooClose('R', "a1", null, 'k').es)
+    }
+
+    /** The drawing names squares as chess.com does, also when the board stands the other way round. */
+    @Test fun drawingShowsEveryPiece() {
+        for (reversed in listOf(false, true)) ready(Table(27, reversed = reversed)).run {
+            run(4_000)
+            fun drawn() = drawnPieces(bridge.screen.sight, bridge.screen.pieces)
+            assertEquals(34, drawn().size)
+            val king = drawn().single { it.piece == 'K' }
+            assertEquals("e1", squareName(king.spot.square))
+            assertTrue(king.spot.distance(Spot.of(60)) < 0.1, "$king")
+            assertEquals(listOf('Q', 'q'), drawn().filter { it.spot.isBeside }.map { it.piece })
+            assertEquals(!reversed, drawn().first { it.spot.isBeside }.spot.column < 0, "the strip turns with the board")
+
+            // The square is right at once. The battery comes from the old report until the next one.
+            val after = page.position.play(move("e2e4")).placement
+            val moved = drawnPieces(bridge.screen.sight.copy(board = after), bridge.screen.pieces)
+            val pawn = moved.single { it.spot == Spot.of(36) }
+            assertEquals('P' to 90, pawn.piece to pawn.percent)
+            assertEquals(34, moved.size)
+            assertTrue(moved.none { it.spot.square == 52 }, "no pawn stays on e2")
+        }
+        assertEquals(emptyList(), drawnPieces(Sight(), emptyList()))
+    }
+
+    @Test fun missingPieceIsNamed() = ready(Table(25)).run {
+        board.beside[7] = 0 to 0
+        board.hand(without(page.placement, 48))
+        waitFor(Phase.WRONG)
+        bridge.retry(world.now)
+        waitFor(Phase.STUCK)
+        assertTrue(run(5_000) { "A white pawn is not on the board" in status.text.en }, status.text.en)
+        board.beside.remove(7)
+        waitFor(Phase.IN_SYNC, 10_000)
+        assertEquals(page.placement, board.pieces)
+    }
+
+    /** A hand that carries a captured piece past the edge is no reason for a warning. */
+    @Test fun shortVisitToTheEdgeIsIgnored() = ready(Table(26)).run {
+        repeat(5) {
+            board.beside[32] = 255 to 0
+            run(900)
+            board.beside.remove(32)
+            run(4_000)
+        }
+        assertTrue(journal.none { "BAD_PLACE" in it }, journal.takeLast(20).joinToString("\n"))
+    }
+
+    @Test fun turnBoardButtonMovesThePieces() = ready(Table(17)).run {
+        bridge.turnBoard(world.now)
+        run(500)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(page.placement.rotated(), board.pieces)
+        board.drop()
+        run(200)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(1, board.targets, "a new connection does not turn it back")
+    }
+
+    /** Seen on the real board: a promotion with a capture took about 10 s without any report. */
+    @Test fun slowMotionGetsNoSecondCommand() = ready(Table(18)).run {
+        repeat(3) { round ->
+            board.extraTime = 12_000
+            board.startDelay = 700
+            val before = board.targets
+            userPlays(page.position.legalMoves().first { page.placement[it.to] == '.' && page.placement[it.from] == 'P' })
+            assertTrue(run(60_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == round + 1 })
+            assertEquals(before + 1, board.targets, journal.takeLast(30).joinToString("\n"))
+        }
+    }
+
+    @Test fun blockedPieceIsSeenQuickly() = ready(Table(19)).run {
+        userPlays(move("e2e4"))
+        assertTrue(run(60_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
+        board.ignoreTargets = 1
+        page.touch(page.position.legalMoves().first())
+        val start = world.now
+        assertTrue(run(60_000) { journal.any { "nothing moved" in it } })
+        assertTrue(world.now - start < 3_000, "took ${world.now - start} ms")
+    }
+
+    @Test fun capturedPieceOnItsWayOutIsNotAWrongMove() = ready(Table(20)).run {
+        val spare = Placement(page.placement.cells.replaceRange(31, 32, "b"))
+        board.hand(spare)
+        run(1_500)
+        assertEquals(Phase.USER_MOVING, status.phase)
+        board.hand(page.placement)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(0, board.targets)
+        pageHas()
+    }
+
+    /** The reported failure: the board ignores a command and nothing moves. */
+    @Test fun ignoredCommandIsRepeated() = ready(Table(3)).run {
+        board.ignoreTargets = 2
+        userPlays(move("e2e4"))
+        assertTrue(run(60_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
+        assertEquals(3, board.targets)
+        assertTrue(journal.any { "nothing moved" in it })
+        pageHas("e2e4")
+    }
+
+    @Test fun stuckPieceIsFinishedByHand() = ready(Table(4)).run {
+        board.stickTargets = 3
+        userPlays(move("e2e4"))
+        waitFor(Phase.STUCK)
+        assertTrue("Finish by hand" in status.text.en, status.text.en)
+        run(30_000)
+        assertEquals(3, board.targets, "the motors stay still while a person helps")
+        board.hand(page.placement)
+        waitFor(Phase.IN_SYNC)
+        pageHas("e2e4")
+    }
+
+    @Test fun retryButtonStartsAgain() = ready(Table(4)).run {
+        board.ignoreTargets = 3
+        userPlays(move("e2e4"))
+        waitFor(Phase.STUCK)
+        bridge.retry(world.now)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(page.placement, board.pieces)
+    }
+
+    @Test fun moveMadeWhileTheLinkIsDown() = ready(Table(5)).run {
+        board.reachable = false
+        board.drop()
+        userPlays(move("g1f3"))
+        run(5_000)
+        assertEquals(Phase.OFFLINE, status.phase)
+        board.reachable = true
+        assertTrue(run(90_000) { page.userMoves.size == 1 })
+        pageHas("g1f3")
+    }
+
+    @Test fun replyWhileTheLinkIsDownIsNotAUserMove() = ready(Table(6)).run {
+        userPlays(move("e2e4"))
+        assertTrue(run(10_000) { page.userMoves.size == 1 })
+        board.reachable = false
+        board.drop()
+        assertTrue(run(10_000) { page.usersTurn })
+        board.reachable = true
+        assertTrue(run(90_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement })
+        pageHas("e2e4")
+    }
+
+    @Test fun thirtyDropsAndThirtyRecoveries() = ready(Table(7)).run {
+        repeat(30) { round ->
+            run(random.nextLong(100, 4_000))
+            board.reachable = random.nextBoolean()
+            board.drop()
+            run(random.nextLong(0, 20_000))
+            board.reachable = true
+            assertTrue(run(60_000) { status.phase == Phase.IN_SYNC }, "round $round: $status")
+        }
+        pageHas()
+    }
+
+    @Test fun boardThatConnectsButStaysSilent() = Table(8).run {
+        board.neverReports = true
+        start()
+        waitFor(Phase.NO_POSITION, 120_000)
+        assertEquals(3, board.opens, "two fresh connections, then an explanation on the screen")
+        run(16_000)
+        assertTrue("does not answer" in status.text.en, "$status")
+        board.neverReports = false
+        waitFor(Phase.IN_SYNC, 5_000)
+        assertEquals(3, board.opens, "a board that wakes up late needs no new connection")
+    }
+
+    @Test fun refusedMoveIsTriedTwiceAndTakenBack() = ready(Table(9)).run {
+        page.refuse = 99
+        userPlays(move("e2e4"))
+        waitFor(Phase.REFUSED)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(2, page.calls)
+        assertEquals(page.placement, board.pieces)
+        page.refuse = 1
+        userPlays(move("e2e4"))
+        assertTrue(run(20_000) { page.userMoves.size == 1 })
+    }
+
+    @Test fun illegalMoveIsTakenBackButAHeldPieceIsNot() = ready(Table(10)).run {
+        val start = page.placement
+        byHand(without(start, 52))
+        run(60_000)
+        assertEquals(0, board.targets, "somebody holds the pawn")
+        val wrong = Placement(without(start, 52).cells.replaceRange(28, 29, "P")) // e2 to e5
+        byHand(wrong)
+        waitFor(Phase.WRONG)
+        waitFor(Phase.IN_SYNC)
+        assertEquals(start, board.pieces)
+        pageHas()
+    }
+
+    @Test fun slidingPieceDoesNotStopEarly() = ready(Table(11)).run {
+        userPlays(move("e2e4"))
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
+        val before = page.position
+        val slide = listOf("f1e2", "f1d3", "f1c4").map { text -> before.legalMoves().first { it.toString() == text } }
+        byHand(*slide.map { before.play(it).placement }.toTypedArray(), pause = 300)
+        assertTrue(run(5_000) { page.userMoves.size == 2 })
+        assertEquals("f1c4", page.userMoves.last().toString())
+    }
+
+    @Test fun peopleGameFollowsButNeverSends() = ready(Table(12, mode = Mode.PEOPLE)).run {
+        val move = move("e2e4")
+        userPlays(move)
+        run(20_000)
+        assertEquals(0, page.calls)
+        assertEquals(Phase.USER_MOVING, status.phase)
+        page.touch(move)
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC })
+        assertEquals(page.placement, board.pieces)
+        assertEquals(0, page.calls)
+    }
+
+    @Test fun peopleGameSendsWhenTheUserWantsIt() = ready(Table(12, mode = Mode.PEOPLE)).run {
+        bridge.playPeople = true
+        run(200)
+        assertEquals("Your move", status.text.en)
+        userPlays(move("e2e4"))
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
+        assertEquals(1, page.calls)
+        assertEquals(page.placement, board.pieces)
+        bridge.playPeople = false
+        userPlays(page.position.legalMoves().first())
+        run(20_000)
+        assertEquals(1, page.calls, "off again")
+    }
+
+    @Test fun gameOfOtherPeopleGetsNoMove() = Rig(Mode.PEOPLE).run {
+        core.playPeople = true
+        val fen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
+        val before = start(fen)
+        core.onPage(Page(Mode.PEOPLE, fen, userIsWhite = null), 5_000)
+        assertEquals("Waiting for your game to start", status!!.text.en)
+        core.onBoard(before.play(before.move("e2e4")).placement, 6_000)
+        ticks(6_000, 15_000)
+        assertEquals(emptyList<String>(), sent)
+    }
+
+    @Test fun waitingTimesFollowTheSettings() = ready(Table(16)).run {
+        assertEquals(listOf(800L, 2_800L), Timing().run { listOf(moveDelay, takeBack) }, "defaults of the Chessnut Next app")
+        bridge.timing = Timing(moveDelay = 3_000, moveRestore = 5_000)
+        userPlays(move("e2e4"))
+        run(2_500)
+        pageHas()
+        run(1_000)
+        pageHas("e2e4")
+        assertTrue(run(60_000) { page.usersTurn && status.phase == Phase.IN_SYNC })
+        val before = board.targets
+        val pawn = page.placement.cells.indexOf('P')
+        board.hand(Placement(page.placement.cells.replaceRange(pawn, pawn + 1, ".").replaceRange(32, 33, "P")))
+        run(7_500)
+        assertEquals(before, board.targets, "the wrong move is not taken back yet")
+        run(5_000)
+        assertEquals(before + 1, board.targets)
+    }
+
+    /** Seen on chess.com: a page that loads in mid-game first reports the start position for 0.5 s. */
+    @Test fun loadingPageDoesNotSendThePiecesHome() = ready(Table(15)).run {
+        userPlays(move("e2e4"))
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
+        val before = board.targets
+        bridge.onPageGone(world.now)
+        run(2_000)
+        bridge.onPage(Page(Mode.BOT, START, userIsWhite = true), world.now)
+        run(1_500)
+        page.publish()
+        waitFor(Phase.IN_SYNC)
+        run(10_000)
+        assertEquals(before, board.targets, "the motors must not move")
+        pageHas("e2e4")
+    }
+
+    @Test fun changedOrUnknownPageStopsEverything() = ready(Table(13)).run {
+        bridge.onPage(Page(Mode.BOT, START, missing = listOf("getFEN")), world.now)
+        assertEquals(Phase.PAGE_CHANGED, status.phase)
+        assertTrue("getFEN" in status.text.en)
+        bridge.onPage(Page(Mode.UNKNOWN, "8/8/8/8/8/8/8/K1k5 w - - 0 1"), world.now)
+        assertEquals(Phase.NO_GAME, status.phase)
+        bridge.tick(world.now + 2_000)
+        assertEquals(0, board.targets)
+    }
+
+    @Test fun stopKeepsTheMotorsStillUntilRetry() = ready(Table(14)).run {
+        bridge.stop(world.now)
+        page.touch(move("e2e4"))
+        run(20_000)
+        assertEquals(0, board.targets)
+        bridge.retry(world.now)
+        assertTrue(run(60_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement })
+    }
+
+    @Test fun unfinishedCastlingAndPromotion() {
+        for ((fen, text) in listOf(
+            "4k3/8/8/8/8/8/8/4K2R w K - 0 1" to "e1g1",
+            "7k/P7/8/8/8/8/8/K7 w - - 0 1" to "a7a8q",
+        )) {
+            val sent = mutableListOf<String>()
+            val core = GameCore(object : GameCore.Output {
+                override fun moveBoard(target: Placement) = Unit
+                override fun askPosition() = Unit
+                override fun askPieces() = Unit
+                override fun sight(sight: Sight) = Unit
+                override fun stopBoard() = Unit
+                override fun lights(squares: Map<Int, Light>) = Unit
+                override fun play(move: Move, attempt: Int) { sent += move.toString() }
+                override fun status(status: Status) = Unit
+                override fun journal(text: String) = Unit
+            })
+            val table = Table(1)
+            val position = Position.fromFen(fen)!!
+            core.onLink(true, 0)
+            core.onPage(Page(Mode.PUZZLE, fen, userIsWhite = true), 0)
+            core.onBoard(position.placement, 100)
+            val move = position.legalMoves().first { it.toString() == text }
+            val half = if (position.isCastling(move)) table.without(position.placement, 60).cells.replaceRange(62, 63, "K")
+            else table.without(position.placement, move.from).cells.replaceRange(move.to, move.to + 1, "P")
+            core.onBoard(Placement(half), 1_000)
+            core.tick(2_000)
+            assertEquals(emptyList(), sent, "a person may still finish it")
+            core.tick(2_600)
+            assertEquals(listOf(text), sent)
+        }
+    }
+
+    /** The core alone, with exact times. */
+    private class Rig(val mode: Mode = Mode.BOT) : GameCore.Output {
+        val sent = mutableListOf<String>()
+        val targets = mutableListOf<Placement>()
+        var status: Status? = null
+        val core = GameCore(this)
+        override fun moveBoard(target: Placement) { targets += target }
+        override fun askPosition() = Unit
+        override fun askPieces() = Unit
+        override fun sight(sight: Sight) = Unit
+        override fun stopBoard() = Unit
+        override fun lights(squares: Map<Int, Light>) = Unit
+        override fun play(move: Move, attempt: Int) { sent += move.toString() }
+        override fun status(status: Status) { this.status = status }
+        override fun journal(text: String) = Unit
+
+        fun page(position: Position, side: String, now: Long, mode: Mode = this.mode) =
+            core.onPage(Page(mode, "${position.placement.toFen()} $side - - 0 1", userIsWhite = true), now)
+        /** Board and page are equal from the time 100 on. */
+        fun start(fen: String) = Position.fromFen(fen)!!.also {
+            core.onLink(true, 0)
+            core.onPage(Page(mode, fen, userIsWhite = true), 0)
+            core.onBoard(it.placement, 100)
+            assertEquals(Phase.IN_SYNC, status?.phase)
+        }
+        fun ticks(from: Long, to: Long) { for (now in from..to step 100) core.tick(now) }
+    }
+
+    private fun Position.move(text: String) = legalMoves().first { it.toString() == text }
+
+    @Test fun retryWithoutConnectionKeepsTheMove() = ready(Table(5)).run {
+        board.reachable = false
+        board.drop()
+        userPlays(move("g1f3"))
+        bridge.retry(world.now)
+        board.reachable = true
+        assertTrue(run(90_000) { page.userMoves.size == 1 }, journal.takeLast(20).joinToString("\n"))
+        pageHas("g1f3")
+    }
+
+    @Test fun moveMadeWhileStoppedIsSentAfterRetry() = ready(Table(37)).run {
+        bridge.stop(world.now)
+        run(500)
+        userPlays(move("e2e4"))
+        run(5_000)
+        pageHas()
+        bridge.retry(world.now)
+        assertTrue(run(5_000) { page.userMoves.size == 1 }, journal.takeLast(20).joinToString("\n"))
+        assertEquals(0, board.targets)
+    }
+
+    /** A fast player takes the next piece before the board has reported the end of the motion. */
+    @Test fun fastReplyIsNotTakenBack() {
+        for (complete in listOf(false, true)) for (seed in 30..37) ready(Table(seed)).run {
+            userPlays(move("e2e4"))
+            assertTrue(run(30_000) { page.userMoves.size == 1 })
+            var reply: Move? = null
+            board.handAtTheEnd = { pieces ->
+                // Takes back the piece of the opponent when that is possible.
+                val moves = page.position.legalMoves()
+                reply = moves.firstOrNull { page.placement[it.to] != EMPTY } ?: moves.random(random)
+                if (complete) page.position.play(reply!!).placement else without(pieces, reply!!.from)
+            }
+            assertTrue(run(30_000) { reply != null })
+            run(1_000)
+            if (!complete) board.hand(page.position.play(reply!!).placement)
+            val targets = board.targets
+            assertTrue(run(10_000) { page.userMoves.size == 2 }, "seed $seed complete=$complete $reply\n${journal.takeLast(20).joinToString("\n")}")
+            assertEquals(reply, page.userMoves.last())
+            assertEquals(1, targets, "the motors stay still under the hand")
+        }
+    }
+
+    /** The page goes one move forward and back again while the pieces are on their way. */
+    @Test fun positionMadeByTheMotorsIsNoUserMove() = Rig(Mode.ANALYSIS).run {
+        val before = start("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1")
+        val after = before.play(before.move("e2e4"))
+        page(after, "b", 5_000)
+        ticks(5_000, 5_500)
+        assertEquals(listOf(after.placement), targets)
+        core.onMotorsSent(5_500)
+        page(before, "w", 6_000)
+        core.onBoard(after.placement, 8_000)
+        ticks(8_000, 12_000)
+        assertEquals(emptyList(), sent)
+        assertEquals(before.placement, targets.last())
+    }
+
+    /** The motors bring a bishop back to f1, but it stays on e2. That looks like the move f1e2. */
+    @Test fun pieceThatStopsOnItsWayIsNoUserMove() = Rig().run {
+        val before = start("4k3/8/8/8/2B5/8/8/4K3 b - - 0 1")
+        val after = Position.fromFen("4k3/8/8/8/8/8/8/4KB2 w - - 0 1")!!
+        assertEquals("....k.......................................................K...", before.placement.cells.replace('B', '.'))
+        page(after, "w", 5_000)
+        ticks(5_000, 5_300)
+        core.onMotorsSent(5_300)
+        val stuck = after.play(after.move("f1e2")).placement
+        for (now in 7_000L..7_600L step 100) core.onBoard(stuck, now)
+        ticks(7_600, 12_000)
+        assertEquals(emptyList(), sent)
+        assertEquals(after.placement, targets.last())
+        assertTrue(targets.size > 1, "the motors try again")
+    }
+
+    @Test fun motorsWaitForAPieceInTheHand() = ready(Table(31, userIsWhite = false)).run {
+        run(4_000)
+        val held = page.placement.cells.indexOf('n')
+        board.hand(without(page.placement, held))
+        run(300)
+        val before = page.placement
+        page.reply()
+        run(1_500)
+        assertEquals(0, board.targets, "somebody holds the knight")
+        board.hand(before)
+        waitFor(Phase.IN_SYNC, 6_000)
+        assertEquals(1, board.targets)
+    }
+
+    @Test fun motorsWaitForTheRookOfACastling() {
+        for (byHand in listOf(true, false)) Rig().run {
+            val before = start("4k3/8/8/8/8/8/8/4K2R w K - 0 1")
+            val after = before.play(before.move("e1g1"))
+            val half = Placement(before.placement.cells.replaceRange(60, 61, ".").replaceRange(62, 63, "K"))
+            core.onBoard(half, 5_000)
+            ticks(5_000, 6_600)
+            assertEquals(listOf("e1g1"), sent)
+            page(after, "b", 6_700)
+            ticks(6_700, 7_400)
+            assertEquals(0, targets.size, "the hand is on its way to the rook")
+            if (byHand) core.onBoard(after.placement, 7_400)
+            ticks(7_400, 9_000)
+            assertEquals(if (byHand) emptyList() else listOf(after.placement), targets)
+        }
+    }
+
+    @Test fun moveDuringAReloadIsNotTakenBack() = ready(Table(32, userIsWhite = false)).run {
+        page.reply()
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC })
+        run(4_000)
+        val targets = board.targets
+        val fen = "${page.placement.toFen()} b KQkq - 0 1"
+        bridge.onPageGone(world.now)
+        run(1_000)
+        bridge.onPage(Page(Mode.BOT, fen, userIsWhite = false, flipped = false), world.now)
+        run(500)
+        val move = move("g8f6")
+        userPlays(move)
+        run(300)
+        bridge.onPage(Page(Mode.BOT, fen, userIsWhite = false, flipped = true), world.now)
+        assertTrue(run(20_000) { page.userMoves.size == 1 }, journal.takeLast(20).joinToString("\n"))
+        pageHas("g8f6")
+        assertEquals(targets, board.targets)
+    }
+
+    @Test fun retryRightAfterStopWaitsForTheEndOfTheMotion() = ready(Table(33)).run {
+        board.extraTime = 3_000
+        page.touch(move("e2e4"))
+        assertTrue(run(10_000) { board.targets > 0 })
+        run(600)
+        bridge.stop(world.now)
+        run(200)
+        bridge.retry(world.now)
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC && board.pieces == page.placement })
+    }
+
+    /** The board sends 0, 0 for a piece in the air. */
+    @Test fun pieceInTheHandIsNotMissing() = ready(Table(34)).run {
+        board.beside[7] = 0 to 0
+        board.hand(without(page.placement, 52))
+        run(4_000)
+        board.beside.remove(7)
+        board.hand(page.position.play(move("e2e4")).placement)
+        assertTrue(run(20_000) { page.userMoves.size == 1 })
+        run(4_000)
+        assertTrue(journal.none { "BAD_PLACE" in it || "not on the board" in it }, journal.joinToString("\n"))
+    }
+
+    /** A slow tablet can show the start position for a long time while it loads a game. */
+    @Test fun startPositionWithoutAColourIsNotAGame() = ready(Table(35)).run {
+        userPlays(move("e2e4"))
+        assertTrue(run(30_000) { page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == 1 })
+        val before = board.targets
+        bridge.onPageGone(world.now)
+        run(2_000)
+        repeat(3) { bridge.onPage(Page(Mode.BOT, START), world.now); run(2_000) }
+        page.publish()
+        waitFor(Phase.IN_SYNC)
+        run(5_000)
+        assertEquals(before, board.targets, "the motors must not move")
+        bridge.onPage(Page(Mode.BOT, START), world.now)
+        run(1_000)
+        bridge.onPage(Page(Mode.BOT, START, userIsWhite = true), world.now)
+        assertTrue(run(1_000) { board.targets == before + 1 }, "a game that starts does not wait")
+    }
+
+    @Test fun refusedCaptureIsTakenBack() = Rig().run {
+        val before = start("4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1")
+        core.onBoard(before.play(before.move("e4d5")).placement, 2_000)
+        ticks(2_000, 8_000)
+        assertTrue("did not accept" in status!!.text.en, "$status")
+        ticks(8_000, 11_000)
+        assertEquals(listOf("e4d5", "e4d5"), sent)
+        assertEquals(before.placement, targets.firstOrNull())
+    }
+
+    @Test fun secondAttemptChecksTheModeAgain() = Rig().run {
+        val before = start("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1")
+        core.onBoard(before.play(before.move("e2e4")).placement, 5_000)
+        ticks(5_000, 6_000)
+        page(before, "w", 6_100, Mode.PEOPLE)
+        ticks(6_100, 15_000)
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun newConnectionDoesNotStartTheMotorsAgain() = ready(Table(4)).run {
+        board.stickTargets = 3
+        userPlays(move("e2e4"))
+        waitFor(Phase.STUCK)
+        board.drop()
+        run(500)
+        waitFor(Phase.STUCK)
+        run(10_000)
+        assertEquals(3, board.targets, "a person finishes by hand")
+    }
+
+    @Test fun oldWarningGoesAwayWithTheGame() = ready(Table(36)).run {
+        board.beside[32] = 255 to 0
+        waitFor(Phase.BAD_PLACE, 8_000)
+        bridge.onPageGone(world.now)
+        assertEquals(null, bridge.screen.sight.problem)
+    }
+
+    /** Whole games with random faults: no move is lost, repeated or invented. */
+    @Test fun wholeGamesWithFaults() {
+        var moves = 0
+        var faults = 0
+        for (seed in 1..(System.getenv("GAMES")?.toInt() ?: 40)) Table(
+            seed, seed % 2 == 0, streams = seed % 3 != 0, mode = if (seed % 5 < 2) Mode.PEOPLE else Mode.BOT, reversed = seed % 7 < 3,
+        ).run {
+            bridge.playPeople = true
+            start()
+            if (!page.usersTurn) page.reply()
+            val intended = mutableListOf<Move>()
+            for (turn in 1..40) {
+                val ok = run(400_000) {
+                    if (status.phase == Phase.STUCK) board.hand(view(page.placement))
+                    status.phase == Phase.OVER || page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == intended.size
+                }
+                assertTrue(ok, "seed $seed turn $turn: $status\n${journal.takeLast(30).joinToString("\n")}")
+                assertEquals(view(page.placement), board.pieces, "seed $seed turn $turn")
+                if (status.phase == Phase.OVER) break
+                board.startDelay = random.nextLong(0, 700)
+                board.extraTime = if (random.nextInt(4) == 0) random.nextLong(0, 14_000) else 0
+                when (random.nextInt(12)) {
+                    0 -> { faults++; board.ignoreTargets = random.nextInt(1, 5) }
+                    1 -> { faults++; board.stickTargets = random.nextInt(1, 5) }
+                    2 -> { faults++; page.refuse = 1 }
+                    3 -> { faults++; world.after(random.nextLong(0, 6_000)) { board.drop() } }
+                    4 -> {
+                        faults++
+                        world.after(random.nextLong(0, 4_000)) { board.reachable = false; board.drop() }
+                        world.after(random.nextLong(6_000, 40_000)) { board.reachable = true }
+                    }
+                    5 -> {
+                        faults++
+                        world.after(random.nextLong(1_500, 6_000)) { bridge.stop(world.now) }
+                        world.after(random.nextLong(6_000, 9_000)) { bridge.retry(world.now) }
+                    }
+                    6 -> { faults++; world.after(random.nextLong(1_500, 6_000)) { bridge.onPageGone(world.now) } }
+                    7 -> {
+                        faults++
+                        world.after(random.nextLong(0, 4_000)) { board.drop(); bridge.retry(world.now) }
+                    }
+                }
+                val move = page.position.legalMoves().random(random)
+                val simple = move.takeIf { it.promotion == null || it.promotion == 'q' } ?: move.copy(promotion = 'q')
+                intended += simple
+                moves++
+                if (random.nextInt(3) == 0) board.handAtTheEnd = { pieces ->
+                    val next = page.position.legalMoves().filter { it.promotion == null || it.promotion == 'q' }.randomOrNull(random)
+                    // A piece that the motors have just placed does not count, see userWasFaster.
+                    if (next == null || !page.usersTurn || pieces != view(page.placement) || (if (reversed) 63 - next.from else next.from) in board.placed) pieces
+                    else view(page.position.play(next).placement).also { intended += next; moves++ }
+                }
+                userPlays(simple, complete = random.nextBoolean())
+            }
+            run(60_000)
+            assertEquals(intended, page.userMoves, "seed $seed\n${journal.takeLast(40).joinToString("\n")}")
+        }
+        println("whole games: $moves moves, $faults faults")
+        assertFalse(moves < 500, "the test must play enough moves, got $moves")
+    }
+}

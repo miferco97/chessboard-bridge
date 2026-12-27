@@ -3,18 +3,23 @@
  * This is the only file that knows how chess.com works. When chess.com changes, repair it here.
  *
  * To the app:   {type: 'page', ...} on each change and every 4 s, {type: 'probe'}, {type: 'played'}
- * From the app: {type: 'play', from, to, promotion, attempt}
+ * From the app: {type: 'play', from, to, promotion, attempt, people}
  */
 (function () {
   'use strict';
-  const app = window.moveBridge;
-  if (window.top !== window || !app || window.moveBridgeVersion) return;
-  window.moveBridgeVersion = 1;
+  const app = window.chessboardBridge;
+  if (window.top !== window || !app || window.chessboardBridgeInfo) return;
+  // Says openly which program this is. PageLink fills in the version.
+  window.chessboardBridgeInfo = Object.freeze({
+    name: 'Chessboard Bridge',
+    version: '%VERSION%',
+    source: 'https://github.com/miferco97/chessboard-bridge',
+  });
 
   const BOARDS = 'wc-chess-board, chess-board';
   const REQUIRED = ['getFEN', 'move'];
   const HEARTBEAT = 4000;
-  const GRACE = 6000; // a new board needs some time to load
+  const GRACE = 20000; // a new board needs some time to load, on a slow tablet much more than on a phone
 
   // First match wins. An address that is not listed never sends moves.
   const MODES = [
@@ -24,7 +29,7 @@
     [/^\/(lessons|learn)(\/|$)/, 'LESSON'],
     [/^\/analysis(\/|$)/, 'ANALYSIS'],
   ];
-  const MAY_SEND = ['BOT', 'PUZZLE', 'LESSON', 'ANALYSIS'];
+  const MAY_SEND = ['BOT', 'PUZZLE', 'LESSON', 'ANALYSIS']; // PEOPLE only when the user allows it in the settings
 
   const post = (message) => app.postMessage(JSON.stringify(message));
   const attempt = (read, fallback) => {
@@ -73,13 +78,14 @@
     }
     if (!board) return page;
     const game = board.game;
+    if (game) probe(current, game);
     const missing = game ? REQUIRED.filter((name) => typeof game[name] !== 'function') : ['game'];
     if (missing.length) {
-      if (Date.now() - seenSince > GRACE) page.missing = missing;
+      // A diagram on a page without a game has no functions either.
+      if (current !== 'UNKNOWN' && Date.now() - seenSince > GRACE) page.missing = missing;
       return page;
     }
     watch(game);
-    probe(current, game);
     page.fen = attempt(() => String(game.getFEN()), null);
     page.side = Number(attempt(() => game.getPlayingAs(), 0)) || 0; // 1 white, 2 black
     page.flipped = Boolean(attempt(() => game.getOptions().flipped, board.classList.contains('flipped')));
@@ -119,9 +125,11 @@
 
   function play(order) {
     const done = (how, error) => post({ type: 'played', how, error });
-    if (!MAY_SEND.includes(mode())) return done('refused', 'this mode never sends moves');
+    const current = mode();
+    if (!MAY_SEND.includes(current) && !(current === 'PEOPLE' && order.people)) return done('refused', 'no moves in this mode');
     const board = findBoard();
     if (!board || !board.game) return done('refused', 'no board');
+    if (current === 'PEOPLE' && !attempt(() => board.game.getPlayingAs(), 0)) return done('refused', 'not a game of the user');
     const byTouch = order.attempt > 1 && !order.promotion;
     let error = '';
     try {

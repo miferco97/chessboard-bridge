@@ -1,0 +1,226 @@
+package app.chessboardbridge.core
+
+/** The Bluetooth layer. It reports back through the `on...` functions of [BoardDriver]. */
+interface Radio {
+    /** Finds the board, connects and subscribes. Ends in onOpened or onLost. */
+    fun open()
+
+    /** Closes everything at once. It must not call onLost. */
+    fun close()
+
+    /** Starts one write. Ends in onWritten, or returns false when it could not start. */
+    fun write(data: ByteArray, withReply: Boolean): Boolean
+}
+
+fun interface Journal {
+    fun add(source: String, text: String)
+}
+
+enum class Link(val label: Text) {
+    OFF(Text("Not connected", "No conectado")),
+    WAITING(Text("Reconnecting", "Reconectando")),
+    CONNECTING(Text("Searching for the board", "Buscando el tablero")),
+    WAKING(Text("Connecting", "Conectando")),
+    READY(Text("Connected", "Conectado")),
+}
+
+/** Times in milliseconds. */
+data class LinkTiming(
+    val retryDelays: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000),
+    val openTimeout: Long = 45_000,
+    val firstReport: Long = 2_500,
+    val writeGap: Long = 100,
+    val writeTimeout: Long = 4_000,
+    val heartbeat: Long = 30_000,
+)
+
+/**
+ * Keeps the board connected for as long as the user wants it.
+ * It never gives up: after each failure it waits a little longer, at most 30 s.
+ * All functions run on one thread and take the current time.
+ */
+class BoardDriver(
+    private val radio: Radio,
+    private val journal: Journal,
+    private val listener: Listener,
+    private val timing: LinkTiming = LinkTiming(),
+) {
+    interface Listener {
+        fun onLink(link: Link, reason: Text, now: Long)
+        fun onBoardMessage(message: BoardMessage, now: Long)
+        /** The board has received this command. */
+        fun onSent(name: String, now: Long)
+    }
+
+    private class Command(val name: String, val data: ByteArray, val withReply: Boolean, val quiet: Boolean, var failures: Int = 0)
+
+    var link = Link.OFF
+        private set
+    private var since = 0L
+    private var retryAt = 0L
+    private var failures = 0
+    private var wakeTries = 0
+    private var silentLinks = 0
+    private var heardReport = false
+
+    private val queue = ArrayDeque<Command>()
+    private var writing: Command? = null
+    private var writeStarted = 0L
+    private var lastWrite = 0L
+    private var nextHeartbeat = 0L
+    private var reader = MoveProtocol.Reader()
+
+    fun connect(now: Long) {
+        if (link != Link.OFF) return
+        failures = 0
+        silentLinks = 0
+        open(now)
+    }
+
+    fun disconnect(now: Long) {
+        if (link == Link.OFF) return
+        radio.close()
+        reset()
+        change(Link.OFF, Text("you disconnected", "lo has desconectado"), now)
+    }
+
+    /** Bluetooth came back or the user is impatient: do not wait for the next try. */
+    fun hurry(now: Long) {
+        if (link == Link.WAITING) retryAt = now
+    }
+
+    /**
+     * Queues a command. A waiting command with the same name is replaced, because it is out of date.
+     * A [quiet] command is not logged: use it for requests that repeat.
+     * An [urgent] command goes before all others.
+     */
+    fun send(name: String, data: ByteArray, withReply: Boolean = true, quiet: Boolean = false, urgent: Boolean = false) {
+        if (link != Link.READY && link != Link.WAKING) return
+        queue.removeAll { it.name == name }
+        val command = Command(name, data, withReply, quiet)
+        if (urgent) queue.addFirst(command) else queue.addLast(command)
+    }
+
+    fun tick(now: Long) {
+        when (link) {
+            Link.OFF -> return
+            Link.WAITING -> if (now >= retryAt) open(now)
+            Link.CONNECTING -> if (now - since > timing.openTimeout) fail(Text("no answer while connecting", "el tablero no responde"), now)
+            Link.WAKING -> wake(now)
+            Link.READY -> if (now >= nextHeartbeat) {
+                nextHeartbeat = now + timing.heartbeat
+                send("battery", MoveProtocol.ASK_BATTERY, quiet = true)
+                send("pieces", MoveProtocol.ASK_PIECES, quiet = true)
+            }
+        }
+        pump(now)
+    }
+
+    fun onOpened(details: String, now: Long) {
+        if (link != Link.CONNECTING) return
+        wakeTries = 0
+        heardReport = false
+        reader = MoveProtocol.Reader()
+        change(Link.WAKING, Text(details, details), now)
+        wake(now)
+        pump(now)
+    }
+
+    fun onLost(reason: Text, now: Long) {
+        if (link == Link.OFF || link == Link.WAITING) return
+        fail(reason, now)
+    }
+
+    fun onWritten(ok: Boolean, now: Long) {
+        val command = writing ?: return
+        writing = null
+        lastWrite = now
+        if (ok) {
+            listener.onSent(command.name, now)
+            return pump(now)
+        }
+        command.failures++
+        journal.add("board", "write failed: ${command.name}")
+        if (command.failures >= 2) return fail(Text("the board refused '${command.name}'", "el tablero no responde"), now)
+        if (queue.none { it.name == command.name }) queue.addFirst(command)
+    }
+
+    fun onPositionData(data: ByteArray, now: Long) {
+        val message = reader.position(data)
+        if (message == null) {
+            if (!reader.incomplete) journal.add("board", "<- position data not understood: ${data.hex()}")
+            return
+        }
+        if (!heardReport) {
+            heardReport = true
+            failures = 0
+            silentLinks = 0
+            if (link == Link.WAKING) ready(Text("first position received", "primera posición recibida"), now)
+        }
+        listener.onBoardMessage(message, now)
+    }
+
+    fun onResponseData(data: ByteArray, now: Long) = listener.onBoardMessage(reader.response(data), now)
+
+    private fun open(now: Long) {
+        change(Link.CONNECTING, Text("try ${failures + 1}", "intento ${failures + 1}"), now)
+        radio.open()
+    }
+
+    /** Some boards connect but send no position until reports are requested again. */
+    private fun wake(now: Long) {
+        if (wakeTries > 0 && now - since < wakeTries * timing.firstReport) return
+        if (wakeTries < 3) {
+            wakeTries++
+            send("reports", MoveProtocol.ENABLE_REPORTS)
+            return
+        }
+        silentLinks++
+        // Reconnecting twice did not help: stay connected and let the screen explain it.
+        if (silentLinks > 2) ready(Text("connected, but the board sends no position", "conectado, pero el tablero no responde"), now)
+        else fail(Text("the board sends no position. Wait for its solid green light", "el tablero no responde. Espera a que su luz verde quede fija"), now)
+    }
+
+    private fun ready(reason: Text, now: Long) {
+        change(Link.READY, reason, now)
+        // Just after the start the board does not know its batteries yet, so ask again soon.
+        nextHeartbeat = now + timing.heartbeat / 3
+        send("firmware", MoveProtocol.ASK_FIRMWARE)
+        send("battery", MoveProtocol.ASK_BATTERY)
+        send("pieces", MoveProtocol.ASK_PIECES)
+    }
+
+    private fun pump(now: Long) {
+        writing?.let {
+            if (now - writeStarted > timing.writeTimeout) fail(Text("no reply to '${it.name}'", "el tablero no responde"), now)
+            return
+        }
+        if (now - lastWrite < timing.writeGap) return
+        val command = queue.removeFirstOrNull() ?: return
+        writing = command
+        writeStarted = now
+        if (!command.quiet) journal.add("board", "-> ${command.name}: ${command.data.hex()}")
+        if (!radio.write(command.data, command.withReply)) onWritten(false, now)
+    }
+
+    private fun fail(reason: Text, now: Long) {
+        radio.close()
+        reset()
+        val delay = timing.retryDelays[failures.coerceAtMost(timing.retryDelays.lastIndex)]
+        failures++
+        retryAt = now + delay
+        change(Link.WAITING, Text("$reason. Next try in ${delay / 1000} s", "${reason.es}. Nuevo intento en ${delay / 1000} s"), now)
+    }
+
+    private fun reset() {
+        queue.clear()
+        writing = null
+    }
+
+    private fun change(next: Link, reason: Text, now: Long) {
+        link = next
+        since = now
+        journal.add("link", "$next: $reason")
+        listener.onLink(next, reason, now)
+    }
+}

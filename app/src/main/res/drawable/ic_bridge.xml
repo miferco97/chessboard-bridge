@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A piece seen from above: the knight inside its battery ring. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF" android:pathData="M34,34h20v20h-20zM54,54h20v20h-20z" />
-    <path android:fillColor="#66FFFFFF" android:pathData="M54,34h20v20h-20zM34,54h20v20h-20z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round"
+        android:pathData="M54,25 A29,29 0 1 1 25,54" />
+    <group android:scaleX="0.44" android:scaleY="0.44" android:translateX="32" android:translateY="32">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M43,12 L49,20 C68,21 79,38 76,75 H35 C35,62 50,57 51,45 C45,49 40,49 36,53 C32,58 24,56 23,49 C24,41 32,35 36,27 Z M42,31 a3,3 0 1 0 0.1,0 Z M27,78 H80 V87 H27 Z" />
+    </group>
 </vector>

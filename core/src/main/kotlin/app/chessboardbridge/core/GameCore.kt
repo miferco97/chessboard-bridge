@@ -1,0 +1,613 @@
+package app.chessboardbridge.core
+
+enum class Mode(val maySend: Boolean) {
+    BOT(true),
+    PUZZLE(true),
+    LESSON(true),
+    ANALYSIS(true),
+    /** A game against a person: the app only follows it, unless the user wants [GameCore.playPeople]. */
+    PEOPLE(false),
+    UNKNOWN(false),
+}
+
+private const val START_PIECES = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
+
+/** What the chess.com page shows. [userIsWhite] is null when the page does not say it. */
+data class Page(
+    val mode: Mode,
+    val fen: String?,
+    val userIsWhite: Boolean? = null,
+    val flipped: Boolean = false,
+    val over: Boolean = false,
+    val missing: List<String> = emptyList(),
+)
+
+enum class Phase { OFFLINE, NO_PAGE, NO_GAME, PAGE_CHANGED, ASKING, NO_POSITION, PAUSED, MOVING, STUCK, SENDING, REFUSED, IN_SYNC, BAD_PLACE, USER_MOVING, WRONG, OVER }
+
+data class Status(val phase: Phase, val text: Text, val yourTurn: Boolean = false)
+
+/**
+ * Times in milliseconds. The motion times come from a real board.
+ * [moveDelay] and [moveRestore] are user settings. Their defaults are those of the Chessnut Next app.
+ */
+data class Timing(
+    val moveDelay: Long = 800,
+    val moveRestore: Long = 2_000,
+    val settleUnfinished: Long = 1_500,
+    val settleMaybeCastling: Long = 2_500,
+    val pageSettle: Long = 150,
+    val pageLoad: Long = 3_000,
+    /** The start position without a colour for the user is a page that still loads, or a game that has not started. */
+    val gameStart: Long = 10_000,
+    val pageSilent: Long = 12_000,
+    val playTimeout: Long = 2_500,
+    /** The board needs up to this time to start a motion. */
+    val motionStart: Long = 1_000,
+    val motionConfirm: Long = 300,
+    val motionAsk: Long = 300,
+    val boardAsk: Long = 1_000,
+    /** A silent board is a moving board, but not for ever. The longest real motion took 10 s. */
+    val motionLimit: Long = 15_000,
+    val motionLimitPerSquare: Long = 700,
+    val motionTries: Int = 3,
+    /** How often the board is asked where its pieces stand, at rest and after something looked wrong. */
+    val placesEvery: Long = 3_000,
+    val placesAgain: Long = 1_000,
+) {
+    val takeBack get() = moveDelay + moveRestore
+}
+
+/**
+ * Keeps the physical board and the chess.com page equal.
+ *
+ * Rules:
+ * - The page is always right.
+ * - A move of the user counts only when the board was equal to the page before it ([armed]).
+ *   Pieces moved by the motors, or a piece that got stuck, can therefore never become a move.
+ * - A move is sent when the page shows it, not when we asked for it.
+ * - The board gives no "finished" message, so each motor command is checked and repeated.
+ *   The board sends no position while it moves, so the first answers show that it has finished.
+ * - The motors do not start while a person moves the pieces.
+ * - The board may stand either way round. The view follows the pieces, unless the user wants [matchScreen].
+ */
+class GameCore(private val output: Output, timing: Timing = Timing()) {
+    interface Output {
+        fun moveBoard(target: Placement)
+        /** A moving board does not answer. The answer comes to [onBoard]. */
+        fun askPosition()
+        /** The answer comes to [onPieces]. */
+        fun askPieces()
+        fun stopBoard()
+        fun lights(squares: Map<Int, Light>)
+        fun play(move: Move, attempt: Int)
+        fun status(status: Status)
+        fun sight(sight: Sight)
+        fun journal(text: String)
+    }
+
+    var timing = timing
+        set(value) {
+            field = value
+            candidates = page?.let(::findCandidates) ?: emptyMap()
+        }
+
+    private class Candidate(val move: Move, val settle: Long)
+    /** [start] and [target] are positions as they stand on the board, because the page can turn during a motion. */
+    private class Motion(val start: Placement, val target: Placement, var sentAt: Long) {
+        val squares = start.diff(target).size
+        /** False while the command still waits for the radio. Then [sentAt] is the time of the request. */
+        var sent = false
+        var askedAt = 0L
+        /** First and last position report with the same pieces, after the start of the motion. */
+        var stillFrom = 0L
+        var stillTo = 0L
+    }
+    private class Pending(val move: Move, val deadline: Long, val attempt: Int)
+
+    private var linkReady = false
+    private var page: Page? = null
+    private var pageSeenAt = 0L
+    private var position: Position? = null
+    private var candidates: Map<Placement, Candidate> = emptyMap()
+
+    private var raw: Placement? = null
+    private var board: Placement? = null
+    private var boardSince = 0L
+    private var boardAskedAt = 0L
+    private var forgottenAt = 0L
+    private var motorsAt = Long.MIN_VALUE / 2
+    /** With [matchScreen]: the user sits at the other side of the board. */
+    var turnedByUser = false
+        private set
+    /** Send the moves of the user in games against people too. */
+    var playPeople = false
+    /** The motors turn the pieces around, so that the board always stands as on the screen. */
+    var matchScreen = false
+        private set
+    private var turned = false
+    private var checkView = false
+
+    private var want: Placement? = null
+    private var wantBefore: Placement? = null
+    private var wantSince = 0L
+    private var loadedAt = 0L
+    private var lastMove: List<Int> = emptyList()
+
+    /** The position that was equal to the page, as it stands on the board, because the page can turn while it loads. */
+    private var armed: Placement? = null
+    /** The position after the last move that was sent. */
+    private var played: Placement? = null
+    /** The user wants the motors to put the pieces back at once, except for a move that the page can take. */
+    private var asked = false
+    private var motion: Motion? = null
+    /** The last motion that did not reach its target, as far as the app has seen. */
+    private var ended: Motion? = null
+    private var attempts = 0
+    private var driveAnyway = false
+    private var piecesAskedAt = 0L
+    /** Seen in the last answer. It counts only when a later answer repeats it: a hand may carry the piece. */
+    private var suspect: PlaceProblem? = null
+    private var suspectSince = 0L
+    private var problem: PlaceProblem? = null
+    private var pending: Pending? = null
+    private var refused: Move? = null
+    private var refusedAt = 0L
+    private var paused = false
+
+    private var shownStatus: Status? = null
+    private var shownLights: Map<Int, Light>? = null
+    private var lights: Map<Int, Light> = emptyMap()
+
+    fun onLink(ready: Boolean, now: Long) {
+        if (ready == linkReady) return
+        linkReady = ready
+        forgetBoard(now)
+        // After a real failure a person finishes by hand. A new connection must not start the motors again.
+        if (!ready) attempts = if (shownStatus?.phase == Phase.STUCK) timing.motionTries else 0
+        suspect = null
+        problem = null
+        shownLights = null
+        checkView = true
+        step(now)
+    }
+
+    fun onMotorsSent(now: Long) {
+        motorsAt = now
+        motion?.let {
+            it.sent = true
+            it.sentAt = now
+        }
+    }
+
+    fun onBoard(placement: Placement, now: Long) {
+        // The connection was lost during a motor command, or the user stopped it: the motors can still start.
+        if (raw == null && now - motorsAt < timing.motionStart) return
+        motion?.takeIf { it.sent && now - it.sentAt >= timing.motionStart }?.let {
+            if (it.stillFrom == 0L || placement != raw) it.stillFrom = now
+            it.stillTo = now
+        }
+        if (placement != raw) {
+            raw = placement
+            updateBoard(now)
+            output.journal("board shows ${board?.toFen()}")
+        }
+        step(now)
+    }
+
+    fun onPieces(pieces: List<PieceBattery>, now: Long) {
+        val want = want ?: return
+        // During a motion the board repeats the old places.
+        if (motion != null) return
+        val found = Places(pieces).problem(want, turned, refused = attempts > 0)
+        if (found?.piece != suspect?.piece) {
+            suspectSince = now
+        } else if (now - suspectSince >= timing.placesAgain) {
+            if (found?.piece != problem?.piece) output.journal("places: ${found?.text ?: "good again"}")
+            if (found == null && problem != null) attempts = 0
+            problem = found
+        }
+        suspect = found
+        step(now)
+    }
+
+    fun onPage(next: Page, now: Long) {
+        pageSeenAt = now
+        val before = page
+        if (next != before) {
+            page = next
+            output.journal("page: $next")
+            val usable = next.mode != Mode.UNKNOWN && next.missing.isEmpty()
+            if (position == null) loadedAt = now
+            if (position == null || before?.flipped != next.flipped) checkView = true
+            position = next.fen?.takeIf { usable }?.let(Position::fromFen)
+            candidates = findCandidates(next)
+            changeWant(position?.placement, now)
+            updateTurn(now)
+        }
+        step(now)
+    }
+
+    fun onPageGone(now: Long) {
+        page = null
+        position = null
+        candidates = emptyMap()
+        changeWant(null, now)
+        step(now)
+    }
+
+    fun tick(now: Long) = step(now)
+
+    /** The user wants another attempt, or continues after [stop]. */
+    fun retry(now: Long) {
+        output.journal("user: retry")
+        // In all other phases, as after a stop or without a connection, it means "go on", and a hand can be at work.
+        asked = shownStatus?.phase in setOf(Phase.WRONG, Phase.REFUSED, Phase.STUCK)
+        paused = false
+        attempts = 0
+        refused = null
+        forgetBoard(now)
+        step(now)
+    }
+
+    fun stop(now: Long) {
+        output.journal("user: stop")
+        paused = true
+        pending = null
+        forgetBoard(now)
+        output.stopBoard()
+        step(now)
+    }
+
+    fun turnBoard(now: Long) {
+        turnedByUser = !turnedByUser
+        checkView = false
+        output.journal("user: turn the board, turnedByUser=$turnedByUser")
+        updateTurn(now)
+        step(now)
+    }
+
+    fun orient(matchScreen: Boolean, otherSide: Boolean, now: Long) {
+        output.journal("match the screen orientation: $matchScreen, other side: $otherSide")
+        this.matchScreen = matchScreen
+        turnedByUser = otherSide
+        checkView = true
+        updateTurn(now)
+        step(now)
+    }
+
+    private fun updateTurn(now: Long) {
+        val next = (page?.flipped ?: false) != turnedByUser
+        if (next == turned) return
+        turned = next
+        attempts = 0
+        updateBoard(now)
+    }
+
+    /** The pieces can stand elsewhere now, or still move. The next report tells. */
+    private fun forgetBoard(now: Long) {
+        forgottenAt = now
+        ended = motion ?: ended
+        raw = null
+        board = null
+        motion = null
+    }
+
+    private fun updateBoard(now: Long) {
+        board = raw?.let(::view)
+        boardSince = now
+    }
+
+    private fun view(placement: Placement) = if (turned) placement.rotated() else placement
+
+    private fun changeWant(next: Placement?, now: Long) {
+        val before = want
+        if (next == before) return
+        pending?.let { output.journal("page answered ${it.move}") }
+        lastMove = if (before != null && next != null) before.diff(next).takeIf { it.size <= 4 }.orEmpty() else emptyList()
+        want = next
+        wantBefore = before
+        wantSince = now
+        attempts = 0
+        pending = null
+        refused = null
+        if (next == null) {
+            suspect = null
+            problem = null
+        }
+    }
+
+    private fun step(now: Long) {
+        // A moving board does not answer, so the answer also means that it stands still.
+        if (linkReady && raw == null && now - boardAskedAt >= timing.boardAsk) {
+            boardAskedAt = now
+            output.askPosition()
+        }
+        decide(now)
+        output.sight(Sight(board, want, turned, fromBlack = page?.flipped ?: false, if (linkReady) lights else emptyMap(), problem))
+    }
+
+    private fun decide(now: Long) {
+        val page = page
+        val want = want
+        val board = board
+        when {
+            paused -> return show(Phase.PAUSED, Text("Stopped. Press Retry to continue.", "Parado. Pulsa Reintentar para continuar."))
+            page == null -> return show(Phase.NO_PAGE, Text("Open a game on chess.com.", "Abre una partida en chess.com."))
+            now - pageSeenAt > timing.pageSilent -> return show(Phase.NO_PAGE, Text("The chess.com page does not answer. Reload it.", "La página de chess.com no responde. Vuelve a cargarla."))
+            page.missing.isNotEmpty() ->
+                return show(
+                    Phase.PAGE_CHANGED,
+                    page.missing.joinToString().let {
+                        Text(
+                            "chess.com has changed, so this app needs an update ($it).",
+                            "chess.com ha cambiado y esta aplicación necesita una actualización ($it).",
+                        )
+                    },
+                )
+            page.mode == Mode.UNKNOWN -> return show(Phase.NO_GAME, Text("The board does not work with this page.", "El tablero no funciona con esta página."))
+            want == null -> return show(Phase.NO_GAME, Text("Waiting for a game on this page.", "Esperando una partida en esta página."))
+            !linkReady -> return show(Phase.OFFLINE, Text("The board is not connected", "El tablero no está conectado"))
+            board == null && now - forgottenAt < timing.motionLimit ->
+                return show(Phase.ASKING, Text("Waiting for the board", "Esperando al tablero"))
+            board == null -> return show(Phase.NO_POSITION, Text("The board does not answer. Lift a piece and put it back.", "El tablero no responde. Levanta una pieza y vuelve a ponerla."))
+        }
+        if (motionRunning(board, want, now)) return
+        if (board != want && ended.let { it != null && userWasFaster(board, want, it) }) {
+            ended = null
+            armed = view(want)
+            attempts = 0
+        }
+        val again = suspect != null || problem != null || attempts > 0
+        if (now - piecesAskedAt >= if (again) timing.placesAgain else timing.placesEvery) {
+            piecesAskedAt = now
+            output.askPieces()
+        }
+        if (checkView && !matchScreen && standsOtherWay(board, want, now)) {
+            output.journal("the board stands the other way round: turning the view, not the pieces")
+            turnedByUser = !turnedByUser
+            updateTurn(now)
+            return decide(now)
+        }
+        if (board == want && !driveAnyway) return inSync(page, want, now)
+        if (armed == view(want) && !driveAnyway && (!asked || board in candidates)) return userMoves(page, board, want, now)
+        drive(board, want, now)
+    }
+
+    /** Decided once for each connection, loaded page or turned screen. */
+    private fun standsOtherWay(board: Placement, want: Placement, now: Long): Boolean {
+        val here = board.diff(want).size
+        val there = board.rotated().diff(want).size
+        val loading = now - loadedAt < timing.pageLoad
+        val other = there == 0 && here > 0 || !loading && there * 2 < here
+        if (other || here == 0 || !loading) checkView = false
+        return other
+    }
+
+    private fun motionRunning(board: Placement, want: Placement, now: Long): Boolean {
+        val motion = motion ?: return false
+        if (raw == motion.target) {
+            output.journal("target reached in ${now - motion.sentAt} ms, try $attempts")
+            this.motion = null
+            return false
+        }
+        if (now - motion.askedAt >= timing.motionAsk) {
+            motion.askedAt = now
+            output.askPosition()
+        }
+        val finished = motion.stillFrom > 0 && motion.stillTo - motion.stillFrom >= timing.motionConfirm
+        val limit = timing.motionLimit + timing.motionLimitPerSquare * motion.squares
+        if (!finished && now - motion.sentAt < limit) {
+            show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
+            return true
+        }
+        val verdict = if (boardSince > motion.sentAt) "stopped part way" else "nothing moved"
+        output.journal("target NOT reached: $verdict after ${now - motion.sentAt} ms, try $attempts: ${describe(board, view(motion.target))}")
+        // The motors may still start late for an old target. Confirm the new one, even if it looks right.
+        if (motion.target != view(want)) driveAnyway = true
+        ended = motion
+        this.motion = null
+        return false
+    }
+
+    /**
+     * The motors have finished, but a piece is already in the hand or on its new square.
+     * It must come from a square that the motors did not have to change. Else they can have left it like this.
+     */
+    private fun userWasFaster(board: Placement, want: Placement, ended: Motion): Boolean {
+        if (ended.target != view(want)) return false
+        val byMotors = view(ended.start).diff(want)
+        val wrong = want.diff(board)
+        val move = candidates[board]?.move
+        val byHand = if (move != null) move.from !in byMotors else wrong.size <= 2 && wrong.all { board[it] == EMPTY && it !in byMotors }
+        if (byHand) output.journal("target reached, and the user already moves: ${describe(want, board)}")
+        return byHand
+    }
+
+    private fun inSync(page: Page, want: Placement, now: Long) {
+        armed = view(want)
+        ended = null
+        attempts = 0
+        asked = false
+        refused = null
+        if (pending.let { it != null && now >= it.deadline }) pending = null
+        light(lastMove.associateWith { Light.GREEN })
+        val problem = problem
+        when {
+            page.over -> show(Phase.OVER, Text("Game over", "Partida terminada"))
+            problem != null -> show(Phase.BAD_PLACE, problem.text)
+            page.mode == Mode.PEOPLE && page.userIsWhite == null ->
+                show(Phase.IN_SYNC, Text("Waiting for your game to start", "Esperando a que empiece tu partida"))
+            candidates.isEmpty() -> show(Phase.IN_SYNC, Text("Waiting for the opponent", "Esperando al rival"))
+            page.maySend -> show(Phase.IN_SYNC, Text("Your move", "Te toca"), yourTurn = true)
+            else -> show(Phase.IN_SYNC, Text("Your move. Play it on the screen.", "Te toca. Juega en la pantalla."), yourTurn = true)
+        }
+    }
+
+    private fun userMoves(page: Page, board: Placement, want: Placement, now: Long) {
+        val pending = pending
+        if (pending != null) {
+            if (now < pending.deadline) return show(Phase.SENDING, Text("Sending ${pending.move}", "Enviando ${pending.move}"))
+            // The page still shows the old position, so the move was not played.
+            this.pending = null
+            if (candidates[board]?.move == pending.move) {
+                if (pending.attempt < 2 && page.maySend && !page.over) return play(pending.move, pending.attempt + 1, now)
+                output.journal("page did not accept ${pending.move}")
+                refused = pending.move
+                refusedAt = now
+            }
+        }
+        if (page.over) return show(Phase.OVER, Text("Game over", "Partida terminada"))
+        val still = now - boardSince
+        val candidate = candidates[board]
+        if (candidate != null && candidate.move != refused) {
+            if (!page.maySend) {
+                light(want.diff(board).associateWith { Light.BLUE })
+                return show(
+                    Phase.USER_MOVING,
+                    candidate.move.let { Text("Now play $it on the screen.", "Ahora juega $it en la pantalla.") },
+                )
+            }
+            if (still < candidate.settle) return show(Phase.USER_MOVING, Text("Reading your move", "Leyendo tu jugada"))
+            return play(candidate.move, 1, now)
+        }
+        val missing = want.pieceCount - board.pieceCount
+        if (missing < 0 && still < timing.takeBack && want.diff(board).all { want[it] == EMPTY }) {
+            return show(
+                Phase.USER_MOVING,
+                Text("Put the captured piece at the side, off the squares.", "Pon la pieza capturada a un lado, fuera de las casillas."),
+            )
+        }
+        // A refused capture is complete, so nobody holds a piece.
+        if (missing > 0 && candidate == null && still < timing.takeBack) return show(Phase.USER_MOVING, Text("Reading your move", "Leyendo tu jugada"))
+        light(want.diff(board).associateWith { Light.RED })
+        if (missing > 0 && candidate == null) {
+            // Somebody may hold the piece, so the motors stay still.
+            return show(
+                Phase.WRONG,
+                describe(board, want).let {
+                    Text(
+                        "This is not a move yet. Missing: $it. Press Retry to put the pieces back.",
+                        "Esto aún no es una jugada. Falta: ${it.es}. Pulsa Reintentar para devolver las piezas a su sitio.",
+                    )
+                },
+            )
+        }
+        val problem = refused?.let { Text("chess.com did not accept $it", "chess.com no ha aceptado $it") }
+            ?: Text("This move is not allowed", "Esta jugada no está permitida")
+        if (now - maxOf(boardSince, wantSince, refusedAt) < timing.takeBack) {
+            return show(
+                if (refused != null) Phase.REFUSED else Phase.WRONG,
+                Text("$problem. The board will take it back.", "${problem.es}. El tablero la va a deshacer."),
+            )
+        }
+        output.journal("$problem: taking back ${describe(board, want)}")
+        drive(board, want, now)
+    }
+
+    private fun play(move: Move, attempt: Int, now: Long) {
+        output.journal("play $move, attempt $attempt")
+        played = position?.play(move)?.placement
+        pending = Pending(move, now + timing.playTimeout, attempt)
+        output.play(move, attempt)
+        show(Phase.SENDING, Text("Sending $move", "Enviando $move"))
+    }
+
+    private fun drive(board: Placement, want: Placement, now: Long) {
+        if (now - wantSince < timing.pageSettle) return show(Phase.MOVING, Text("The position changed", "La posición ha cambiado"))
+        // While chess.com loads a game, it first shows the start position.
+        if (now - loadedAt < timing.pageLoad) return show(Phase.MOVING, Text("The page is loading", "Cargando la página"))
+        val noGameYet = page?.userIsWhite == null && page?.mode in setOf(Mode.BOT, Mode.PEOPLE) && want.toFen() == START_PIECES
+        if (noGameYet && now - wantSince < timing.gameStart) {
+            return show(Phase.MOVING, Text("Waiting for the game to start", "Esperando a que empiece la partida"))
+        }
+        // A piece in the hand, or a rook or a queen that still follows.
+        val handAtWork = if (attempts > 0) board.pieceCount < want.pieceCount else board != wantBefore && board != played && raw != armed
+        if (handAtWork && !asked && now - boardSince < timing.takeBack) {
+            return show(Phase.USER_MOVING, Text("Waiting until nobody touches the pieces", "Esperando a que nadie toque las piezas"))
+        }
+        val problem = problem
+        if (attempts >= timing.motionTries || attempts > 0 && problem != null) {
+            light(want.diff(board).associateWith { Light.RED })
+            return show(
+                Phase.STUCK,
+                problem?.let { Text("The board cannot move the pieces. ${it.text}", "El tablero no puede mover las piezas. ${it.text.es}") }
+                    ?: describe(board, want).let { Text("The board could not finish. Finish by hand: $it.", "El tablero no ha podido terminar. Termina a mano: ${it.es}.") },
+            )
+        }
+        attempts++
+        driveAnyway = false
+        // From here on the motors change the board, so a new position is no move of the user.
+        armed = null
+        ended = null
+        motion = Motion(view(board), view(want), now)
+        output.journal("move board, try $attempts: ${describe(board, want)}")
+        output.moveBoard(view(want))
+        light(emptyMap())
+        show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
+    }
+
+    private val Page.maySend get() = mode.maySend || mode == Mode.PEOPLE && playPeople
+
+    /** All board positions that mean "the user made this move". */
+    private fun findCandidates(page: Page): Map<Placement, Candidate> {
+        val position = position ?: return emptyMap()
+        // Without a colour it is a game of other people, or none yet.
+        if (page.mode == Mode.PEOPLE && page.userIsWhite == null) return emptyMap()
+        val bothSides = page.mode == Mode.ANALYSIS || page.mode == Mode.LESSON
+        val userIsWhite = page.userIsWhite ?: !page.flipped
+        if (page.over || !bothSides && position.whiteToMove != userIsWhite) return emptyMap()
+        val moves = position.legalMoves()
+        val castlingRooks = moves.filter(position::isCastling).map(position::castlingRook).toSet()
+        val found = HashMap<Placement, Candidate>()
+        for (move in moves) {
+            val maybeCastling = move.from to move.to in castlingRooks
+            found[position.play(move).placement] =
+                Candidate(move, if (maybeCastling) maxOf(timing.settleMaybeCastling, timing.moveDelay) else timing.moveDelay)
+        }
+        // Unfinished by hand, but clear. The motors complete it after the page accepts the move.
+        for (move in moves) {
+            val after = position.play(move).placement.cells.toCharArray()
+            when {
+                position.isCastling(move) -> {
+                    val (rookFrom, rookTo) = position.castlingRook(move)
+                    after[rookFrom] = after[rookTo]
+                    after[rookTo] = EMPTY
+                }
+                position.isEnPassant(move) -> {
+                    val captured = position.capturedByEnPassant(move)
+                    after[captured] = position.placement[captured]
+                }
+                move.promotion == 'q' -> after[move.to] = position.placement[move.from]
+                else -> continue
+            }
+            found.putIfAbsent(Placement(String(after)), Candidate(move, maxOf(timing.settleUnfinished, timing.moveDelay)))
+        }
+        return found
+    }
+
+    private fun light(squares: Map<Int, Light>) {
+        lights = squares
+        val onBoard = if (turned) squares.mapKeys { 63 - it.key } else squares
+        if (onBoard == shownLights) return
+        shownLights = onBoard
+        output.lights(onBoard)
+    }
+
+    private fun show(phase: Phase, text: Text, yourTurn: Boolean = false) {
+        val status = Status(phase, text, yourTurn)
+        if (status == shownStatus) return
+        if (phase != shownStatus?.phase) output.journal("$phase: $text")
+        shownStatus = status
+        output.status(status)
+    }
+
+    private fun describe(board: Placement, want: Placement): Text {
+        val squares = board.diff(want)
+        val more = squares.size - 6
+        val list = squares.take(6).map { squareName(it) to if (want[it] == EMPTY) null else pieceName(want[it]) }
+        return Text(
+            list.joinToString { (square, piece) -> if (piece == null) "$square empty" else "$piece on $square" } + if (more > 0) " and $more more" else "",
+            list.joinToString { (square, piece) -> if (piece == null) "$square vacía" else "${piece.es} en $square" } + if (more > 0) " y $more más" else "",
+        )
+    }
+}

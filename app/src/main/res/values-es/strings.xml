@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="connect">Conectar</string>
+    <string name="disconnect">Desconectar el tablero</string>
+    <string name="retry">Reintentar</string>
+    <string name="stop">Parar</string>
+    <string name="menu">Menú</string>
+    <string name="board">Tablero y ajustes</string>
+    <string name="defaults">Restablecer estos ajustes</string>
+    <string name="close">Cerrar</string>
+    <string name="percent">%1$d %%</string>
+    <string name="charging">%1$d %%, cargando</string>
+    <string name="battery_spoken">Batería del tablero: %1$d %%</string>
+    <string name="charging_spoken">Batería del tablero: %1$d %%, cargando</string>
+    <string name="link_spoken">Tablero: %1$s</string>
+    <plurals name="weak_pieces">
+        <item quantity="one">%1$d pieza tiene poca batería</item>
+        <item quantity="many">%1$d piezas tienen poca batería</item>
+        <item quantity="other">%1$d piezas tienen poca batería</item>
+    </plurals>
+    <string name="seconds">%1$.2f s</string>
+    <string name="move_delay">Tiempo para confirmar mi jugada</string>
+    <string name="move_delay_hint">Lo que espera la aplicación desde que sueltas la pieza hasta que envía la jugada. Ponle más tiempo si arrastras o recolocas las piezas.</string>
+    <string name="move_restore">Tiempo para corregir un error</string>
+    <string name="move_restore_hint">Si una jugada no está permitida, tienes este tiempo extra para corregirla. Después el tablero devuelve la pieza a su sitio.</string>
+    <string name="board_battery">Batería del tablero</string>
+    <string name="weakest_piece">Pieza con menos batería</string>
+    <string name="firmware">Versión del tablero</string>
+    <string name="unknown">Sin datos</string>
+    <string name="piece_battery">%1$s, %2$d %%</string>
+    <string name="on_square">%1$s en %2$s</string>
+    <string name="in_strip">%1$s junto a %2$s, fuera de las casillas</string>
+    <string name="rings">El anillo de cada pieza indica su batería. Toca una pieza para ver cuánta le queda.</string>
+    <string name="board_offline">Conecta el tablero para ver aquí tus piezas. Mientras tanto ves la posición de chess.com.</string>
+    <string name="drawing">Dibujo del tablero: %1$d piezas en las casillas y %2$d a los lados.</string>
+    <string name="turn">Girar el tablero</string>
+    <string name="play_people">Jugar contra personas desde el tablero</string>
+    <string name="play_people_hint">Tus jugadas en el tablero se envían a chess.com y no se pueden deshacer. chess.com no ha aprobado esta aplicación y podría restringir tu cuenta. Si está apagado, juegas en la pantalla y el tablero sigue la partida.</string>
+    <string name="match_screen">Mis piezas siempre en mi lado</string>
+    <string name="match_screen_hint">Cuando juegas con negras, el tablero mueve todas las piezas para que las tuyas queden delante de ti. Si quedan en el lado contrario, pulsa «Girar el tablero».</string>
+    <string name="language">Idioma</string>
+    <string name="language_hint">La página de chess.com se vuelve a cargar en el mismo idioma.</string>
+    <string name="automatic">Automático</string>
+    <string name="reload">Recargar la página</string>
+    <string name="share">Enviar informe de un problema</string>
+    <string name="channel">Mantiene la conexión con el tablero</string>
+    <string name="old_webview">Este dispositivo necesita una actualización: instala «Android System WebView» desde Play Store.</string>
+    <string name="aged_webview">Algunos botones de chess.com no funcionan en este dispositivo; por ejemplo, el de abandonar la partida. Para arreglarlo, instala la actualización desde Play Store.</string>
+    <string name="page_crashed">La página de chess.com se cierra una y otra vez. Seguramente queda poca memoria libre. Cierra otras aplicaciones y vuelve a cargar la página.</string>
+    <string name="allow_bluetooth">Sin el permiso «Dispositivos cercanos», la aplicación no puede encontrar el tablero. Puedes concederlo en los ajustes de Android.</string>
+    <string name="allow_location">Sin el permiso de ubicación, Android no deja buscar el tablero. La aplicación no usa tu ubicación. Puedes conceder el permiso en los ajustes de Android.</string>
+    <string name="open">Abrir</string>
+    <string name="no_report">No se ha podido guardar el informe. Puede que no quede espacio.</string>
+    <string name="connect_board">Conectar el tablero</string>
+    <string name="show_log">Mostrar detalles técnicos</string>
+    <string name="hide_log">Ocultar detalles técnicos</string>
+</resources>

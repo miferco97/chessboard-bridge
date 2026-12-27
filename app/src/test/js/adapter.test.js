@@ -19,7 +19,7 @@ function open(pathname, game, { tag = true } = {}) {
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 800 }),
     dispatchEvent: (event) => touches.push([event.type, event.clientX, event.clientY]),
   };
-  const window = { moveBridge: { postMessage: (text) => posted.push(JSON.parse(text)) } };
+  const window = { chessboardBridge: { postMessage: (text) => posted.push(JSON.parse(text)) } };
   window.top = window;
   vm.runInNewContext(source, {
     window,
@@ -31,10 +31,10 @@ function open(pathname, game, { tag = true } = {}) {
     PointerEvent: class { constructor(type, options) { Object.assign(this, options, { type }); } },
   });
   return {
-    posted, touches, element,
+    posted, touches, element, window,
     pages: () => posted.filter((message) => message.type === 'page'),
     tick: (ms = 300) => { clock += ms; timers.forEach((run) => run()); },
-    order: (order) => window.moveBridge.onmessage({ data: JSON.stringify({ type: 'play', attempt: 1, ...order }) }),
+    order: (order) => window.chessboardBridge.onmessage({ data: JSON.stringify({ type: 'play', attempt: 1, ...order }) }),
   };
 }
 
@@ -69,6 +69,12 @@ test('reads the board and reports changes once', () => {
   assert.ok(page.posted.find((message) => message.type === 'probe').names.includes('getFEN'));
 });
 
+test('says which program it is', () => {
+  const { chessboardBridgeInfo: info } = open('/play/computer', fakeGame()).window;
+  assert.equal(info.name, 'Chessboard Bridge');
+  assert.match(info.source, /^https:\/\/github\.com\/.+\/chessboard-bridge$/);
+});
+
 test('every address has the right mode', () => {
   const expected = {
     '/play/computer': 'BOT', '/es/play/computer/Martin': 'BOT', '/play/coach': 'BOT',
@@ -89,11 +95,21 @@ test('names what is missing after chess.com changes, but waits while loading', (
   const page = open('/play/computer', undefined);
   page.tick();
   assert.deepEqual(page.pages().at(-1).missing, []);
-  page.tick(7000);
+  page.tick(10000);
+  assert.deepEqual(page.pages().at(-1).missing, [], 'a slow tablet needs more time');
+  page.tick(12000);
   assert.deepEqual(page.pages().at(-1).missing, ['game']);
   page.element.game = fakeGame({ getFEN: undefined });
   page.tick();
   assert.deepEqual(page.pages().at(-1).missing, ['getFEN']);
+  assert.ok(page.posted.find((message) => message.type === 'probe').names.includes('getMode'), 'the log shows what is left');
+});
+
+test('a diagram on a page without a game is no change of chess.com', () => {
+  const page = open('/blog/post', undefined);
+  page.tick();
+  page.tick(60000);
+  assert.deepEqual(page.pages().at(-1).missing, []);
 });
 
 test('works without the optional functions', () => {
@@ -112,6 +128,19 @@ test('plays a move, then tries by touch, and passes the promotion', () => {
   assert.deepEqual(page.touches, [['pointerdown', 350, 650], ['pointerup', 350, 450]]);
   page.order({ from: 'a2', to: 'a1', promotion: 'q', attempt: 2 });
   assert.equal(game.moves[1].promotion, 'q');
+});
+
+test('sends a move to a person only with permission, and only in a game of the user', () => {
+  const play = (address, extra, order) => {
+    const game = fakeGame(extra);
+    const page = open(address, game);
+    page.order({ from: 'e7', to: 'e5', ...order });
+    return [game.moves.length, page.posted.find((message) => message.type === 'played').how];
+  };
+  assert.deepEqual(play('/game/live/1', {}, { people: true }), [1, 'move']);
+  assert.deepEqual(play('/game/live/1', {}, { people: false }), [0, 'refused']);
+  assert.deepEqual(play('/game/live/1', { getPlayingAs: () => undefined }, { people: true }), [0, 'refused'], 'a game of other people');
+  assert.deepEqual(play('/home', {}, { people: true }), [0, 'refused']);
 });
 
 test('never sends a move in a game against a person or on an unknown page', () => {
