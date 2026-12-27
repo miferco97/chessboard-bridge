@@ -3,7 +3,7 @@
  * This is the only file that knows how chess.com works. When chess.com changes, repair it here.
  *
  * To the app:   {type: 'page', ...} on each change and every 4 s, {type: 'probe'}, {type: 'played'}
- * From the app: {type: 'play', from, to, promotion, attempt, people}
+ * From the app: {type: 'play', from, to, promotion, attempt, people}, {type: 'next'}
  */
 (function () {
   'use strict';
@@ -70,7 +70,7 @@
 
   function snapshot() {
     const current = mode();
-    const page = { type: 'page', mode: current, fen: null, side: 0, flipped: false, over: false, raw: '', missing: [] };
+    const page = { type: 'page', mode: current, fen: null, side: 0, flipped: false, over: false, solved: false, raw: '', missing: [] };
     const board = findBoard();
     if (board !== seenBoard) {
       seenBoard = board;
@@ -91,7 +91,29 @@
     page.flipped = Boolean(attempt(() => game.getOptions().flipped, board.classList.contains('flipped')));
     page.over = Boolean(attempt(() => game.getPositionInfo().gameOver, false));
     page.raw = String(attempt(() => game.getMode().name, ''));
+    page.solved = current === 'PUZZLE' && solved(page.side);
     return page;
+  }
+
+  // The names of these buttons change with the language, their icons and colours do not.
+  const CONTROLS = '.primary-control-buttons-component button';
+  const nextButton = () => {
+    const icon = document.querySelector(`${CONTROLS}[data-variant="primary"] svg[data-glyph="arrow-chevron-right"]`);
+    return icon && icon.closest('button');
+  };
+
+  /** "Show solution" ends with the same buttons as a solved puzzle, but before it the page shows a red "Retry". */
+  let solving = false;
+  function solved(side) {
+    if (side) solving = true;
+    else if (document.querySelector(`${CONTROLS}[data-variant="danger"]`)) solving = false;
+    return solving && !side && Boolean(nextButton());
+  }
+
+  function nextPuzzle() {
+    const button = snapshot().solved ? nextButton() : null;
+    if (button) button.click();
+    post({ type: 'next', found: Boolean(button) });
   }
 
   /** Events make the app fast. The timer below still works when they disappear. */
@@ -171,6 +193,7 @@
   app.onmessage = (event) => {
     const order = attempt(() => JSON.parse(event.data), {});
     if (order.type === 'play') play(order);
+    if (order.type === 'next') nextPuzzle();
   };
   setInterval(check, 300);
   document.addEventListener('visibilitychange', check);

@@ -36,6 +36,8 @@
     <string name="turn">Turn the board</string>
     <string name="play_people">Play against people from the board</string>
     <string name="play_people_hint">Your moves on the board go to chess.com and cannot be undone. chess.com has not approved this app and could restrict your account. If this is off, you play on the screen and the board follows.</string>
+    <string name="next_puzzle">Go on to the next puzzle</string>
+    <string name="next_puzzle_hint">When you solve a puzzle, the next one comes after 2 seconds. If you fail or look at the solution, the puzzle stays.</string>
     <string name="match_screen">Keep my pieces on my side</string>
     <string name="match_screen_hint">When you play Black, the board moves all pieces so that yours stand in front of you. If they end up on the wrong side, press \"Turn the board\".</string>
     <string name="language">Language</string>
@@ -48,6 +50,7 @@
     <string name="channel">Keeps the board connected</string>
     <string name="old_webview">This device needs an update: install \"Android System WebView\" from the Play Store.</string>
     <string name="aged_webview">Some buttons of chess.com do not work on this device, for example the one to resign. Install the update from the Play Store to repair them.</string>
+    <string name="other_board">Your last board is not here, but another Chessnut Move is. Do you want to use this one from now on?</string>
     <string name="page_crashed">The chess.com page closes again and again. The device probably has too little free memory. Close other apps, then reload the page.</string>
     <string name="allow_bluetooth">Without the \"Nearby devices\" permission the app cannot find the board. You can allow it in the Android settings.</string>
     <string name="allow_location">Without the \"Location\" permission Android does not let the app find the board. The app does not use your location. You can allow it in the Android settings.</string>

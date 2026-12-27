@@ -36,6 +36,8 @@
     <string name="turn">Girar el tablero</string>
     <string name="play_people">Jugar contra personas desde el tablero</string>
     <string name="play_people_hint">Tus jugadas en el tablero se envían a chess.com y no se pueden deshacer. chess.com no ha aprobado esta aplicación y podría restringir tu cuenta. Si está apagado, juegas en la pantalla y el tablero sigue la partida.</string>
+    <string name="next_puzzle">Pasar al siguiente problema automáticamente</string>
+    <string name="next_puzzle_hint">Cuando resuelves un problema, el siguiente aparece a los 2 segundos. Si fallas o miras la solución, el problema se queda en la pantalla.</string>
     <string name="match_screen">Mis piezas siempre en mi lado</string>
     <string name="match_screen_hint">Cuando juegas con negras, el tablero mueve todas las piezas para que las tuyas queden delante de ti. Si quedan en el lado contrario, pulsa «Girar el tablero».</string>
     <string name="language">Idioma</string>
@@ -46,6 +48,7 @@
     <string name="channel">Mantiene la conexión con el tablero</string>
     <string name="old_webview">Este dispositivo necesita una actualización: instala «Android System WebView» desde Play Store.</string>
     <string name="aged_webview">Algunos botones de chess.com no funcionan en este dispositivo; por ejemplo, el de abandonar la partida. Para arreglarlo, instala la actualización desde Play Store.</string>
+    <string name="other_board">No aparece el tablero que usaste la última vez, pero hay otro Chessnut Move cerca. ¿Quieres usar este a partir de ahora?</string>
     <string name="page_crashed">La página de chess.com se cierra una y otra vez. Seguramente queda poca memoria libre. Cierra otras aplicaciones y vuelve a cargar la página.</string>
     <string name="allow_bluetooth">Sin el permiso «Dispositivos cercanos», la aplicación no puede encontrar el tablero. Puedes concederlo en los ajustes de Android.</string>
     <string name="allow_location">Sin el permiso de ubicación, Android no deja buscar el tablero. La aplicación no usa tu ubicación. Puedes conceder el permiso en los ajustes de Android.</string>

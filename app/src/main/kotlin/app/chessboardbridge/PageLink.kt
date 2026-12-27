@@ -32,10 +32,13 @@ class PageLink(
     private val script = context.assets.open("adapter.js").bufferedReader().use { it.readText() }.replace("%VERSION%", BuildConfig.VERSION_NAME)
     private var reply: JavaScriptReplyProxy? = null
 
-    /** Returns false when the WebView of this device is too old. [onCrash] must build a new WebView. */
-    fun attach(web: WebView, onCrash: () -> Unit): Boolean {
+    /**
+     * Returns false when the WebView of this device is too old. [onCrash] must build a new WebView.
+     * [onOtherSite] must open the address outside the app.
+     */
+    fun attach(web: WebView, onOtherSite: (Uri) -> Unit, onCrash: () -> Unit): Boolean {
         val early = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        web.webViewClient = Client(early, onCrash)
+        web.webViewClient = Client(early, onOtherSite, onCrash)
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
         journal.add("page", "adapter loads ${if (early) "before" else "after"} the page")
         WebViewCompat.addWebMessageListener(web, "chessboardBridge", ORIGINS) { _, message, _, mainFrame, proxy ->
@@ -49,6 +52,10 @@ class PageLink(
         val order = JSONObject().put("type", "play").put("from", squareName(move.from)).put("to", squareName(move.to))
             .put("promotion", move.promotion?.toString() ?: "").put("attempt", attempt).put("people", people)
         reply?.postMessage(order.toString()) ?: journal.add("page", "cannot play $move: the page is not ready")
+    }
+
+    override fun nextPuzzle() {
+        reply?.postMessage(JSONObject().put("type", "next").toString())
     }
 
     private fun receive(text: String, proxy: JavaScriptReplyProxy) {
@@ -67,18 +74,32 @@ class PageLink(
                     flipped = message.optBoolean("flipped"),
                     over = message.optBoolean("over"),
                     missing = message.optJSONArray("missing").strings(),
+                    solved = message.optBoolean("solved"),
                 ),
             )
             "played" -> journal.add("page", "played by ${message.optString("how")} ${message.optString("error")}")
+            "next" -> if (!message.optBoolean("found")) journal.add("page", "no button for the next puzzle")
             "probe" -> journal.add("page", "${message.optString("mode")} offers: ${message.optJSONArray("names").strings().joinToString(" ")}")
         }
     }
 
     private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else List(length()) { optString(it) }
 
-    private inner class Client(private val early: Boolean, private val onCrash: () -> Unit) : WebViewClient() {
-        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-            request.url.scheme != "https" && request.url.scheme != "http"
+    private inner class Client(
+        private val early: Boolean,
+        private val onOtherSite: (Uri) -> Unit,
+        private val onCrash: () -> Unit,
+    ) : WebViewClient() {
+        /** The app shows no address, so only chess.com may fill the screen. Another site could copy its login. */
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val address = request.url
+            if (address.scheme != "https" && address.scheme != "http") return true
+            val host = address.host.orEmpty().lowercase()
+            if (!request.isForMainFrame || host == "chess.com" || host.endsWith(".chess.com")) return false
+            journal.add("page", "a link to another site opens in the browser")
+            onOtherSite(address)
+            return true
+        }
 
         override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) {
             // Only the first part: an address can hold a user name.

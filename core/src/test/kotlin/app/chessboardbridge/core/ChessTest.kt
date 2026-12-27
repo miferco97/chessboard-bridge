@@ -53,7 +53,7 @@ class MoveProtocolTest {
 
     @Test fun commands() {
         assertEquals(
-            "42 21 58 23 31 85 44 44 44 44 00 00 00 00 00 00 00 00 00 70 00 00 00 00 00 00 77 07 77 77 a6 c9 9b 6a 00",
+            "42 21 58 23 31 85 44 44 44 44 00 00 00 00 00 00 00 00 00 70 00 00 00 00 00 00 77 07 77 77 a6 c9 9b 6a 01",
             MoveProtocol.target(afterE4).hex(),
         )
         assertEquals(35, MoveProtocol.STOP.size)

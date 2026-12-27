@@ -57,6 +57,9 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     private var reports = false
     private var moving = false
     private var busy = false
+    private var motion = 0
+    var target: Placement? = null
+        private set
 
     override fun open() {
         opens++
@@ -102,16 +105,19 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
 
     private fun move(target: Placement) {
         targets++
+        val mine = ++motion
         if (ignoreTargets > 0) { ignoreTargets--; return }
         if (refuses()) return
         if (busy) problem = "a new target arrived while the pieces were moving"
         val squares = pieces.diff(target)
         placed = squares
         busy = true
-        world.after(startDelay) { moving = true }
+        this.target = target
+        world.after(startDelay) { if (mine == motion) moving = true }
         val stuck = stickTargets > 0 && squares.isNotEmpty()
         if (stuck) stickTargets--
         world.after(startDelay + 900 + 100L * squares.size + extraTime) {
+            if (mine != motion) return@after
             moving = false
             busy = false
             pieces = if (stuck) Placement(pieces.cells.replaceRange(squares[0], squares[0] + 1, EMPTY.toString())) else target
@@ -143,6 +149,23 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     /** A person changes the pieces. */
     fun hand(next: Placement) { pieces = next; report() }
 
+    /**
+     * A person changes the pieces while the motors work. Then the motors stop at once.
+     * [done]: a square of the command that is already finished. The others still hold the old piece, or none.
+     * Returns false when the motors do not work now.
+     */
+    fun handDuringMotion(change: (Placement) -> Placement, done: (Int) -> Boolean, empty: (Int) -> Boolean): Boolean {
+        val target = target.takeIf { busy } ?: return false
+        motion++
+        moving = false
+        busy = false
+        val cells = pieces.cells.toCharArray()
+        for (square in pieces.diff(target)) if (done(square)) cells[square] = target[square] else if (empty(square)) cells[square] = EMPTY
+        pieces = change(Placement(String(cells)))
+        report()
+        return true
+    }
+
     fun step() { if (streams && world.now % 100 == 0L) report() }
 
     private fun report() {
@@ -161,6 +184,11 @@ class SimPage(private val world: World, private val random: Random, private val 
     var refuse = 0
     var calls = 0
         private set
+    /** In puzzles: the last move of the user was the solution. */
+    var solved = false
+        private set
+    var puzzles = 0
+        private set
     private val rights = "KQkq"
 
     val placement get() = position.placement
@@ -173,8 +201,23 @@ class SimPage(private val world: World, private val random: Random, private val 
             if (refuse > 0) { refuse--; return@after }
             if (!usersTurn || move !in position.legalMoves()) return@after
             userMoves += move
+            solved = mode == Mode.PUZZLE && random.nextBoolean()
             advance(move)
         }
+    }
+
+    /** A new puzzle first shows the position before the last move of the opponent. */
+    override fun nextPuzzle() {
+        check(solved) { "the next puzzle was not wanted" }
+        solved = false
+        puzzles++
+        do {
+            position = Position.fromFen(START)!!
+            repeat(random.nextInt(4, 40)) { position.legalMoves().randomOrNull(random)?.let { move -> position = position.play(move) } }
+        } while (usersTurn || position.legalMoves().none { position.play(it).legalMoves().isNotEmpty() })
+        publish()
+        val last = position.legalMoves().filter { position.play(it).legalMoves().isNotEmpty() }.random(random)
+        world.after(500) { advance(last) }
     }
 
     /** The user plays with a finger on the screen. */
@@ -182,8 +225,9 @@ class SimPage(private val world: World, private val random: Random, private val 
 
     private fun advance(move: Move) {
         position = position.play(move)
+        if (mode == Mode.PUZZLE && position.legalMoves().isEmpty()) solved = true
         publish()
-        if (!usersTurn) world.after(random.nextLong(20, 3_000)) { reply() }
+        if (!usersTurn && !solved) world.after(random.nextLong(20, 3_000)) { reply() }
     }
 
     fun reply() {
@@ -193,7 +237,7 @@ class SimPage(private val world: World, private val random: Random, private val 
 
     fun publish() {
         val side = if (position.whiteToMove) "w" else "b"
-        bridge.onPage(Page(mode, fen(side), userIsWhite, flipped = !userIsWhite, over = position.legalMoves().isEmpty()), world.now)
+        bridge.onPage(Page(mode, fen(side), userIsWhite, flipped = !userIsWhite, over = position.legalMoves().isEmpty(), solved = solved), world.now)
     }
 
     private fun fen(side: String): String {

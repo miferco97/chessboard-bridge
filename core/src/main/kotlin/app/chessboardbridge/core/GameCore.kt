@@ -20,6 +20,8 @@ data class Page(
     val flipped: Boolean = false,
     val over: Boolean = false,
     val missing: List<String> = emptyList(),
+    /** The user found the solution of the puzzle, and the page offers the next one. */
+    val solved: Boolean = false,
 )
 
 enum class Phase { OFFLINE, NO_PAGE, NO_GAME, PAGE_CHANGED, ASKING, NO_POSITION, PAUSED, MOVING, STUCK, SENDING, REFUSED, IN_SYNC, BAD_PLACE, USER_MOVING, WRONG, OVER }
@@ -36,6 +38,10 @@ data class Timing(
     val settleUnfinished: Long = 1_500,
     val settleMaybeCastling: Long = 2_500,
     val pageSettle: Long = 150,
+    /** A new puzzle first shows the position before the last move of the opponent, for about 500 ms. */
+    val newPosition: Long = 700,
+    /** Time to look at a solved puzzle. */
+    val nextPuzzle: Long = 2_000,
     val pageLoad: Long = 3_000,
     /** The start position without a colour for the user is a page that still loads, or a game that has not started. */
     val gameStart: Long = 10_000,
@@ -67,7 +73,8 @@ data class Timing(
  * - A move is sent when the page shows it, not when we asked for it.
  * - The board gives no "finished" message, so each motor command is checked and repeated.
  *   The board sends no position while it moves, so the first answers show that it has finished.
- * - The motors do not start while a person moves the pieces.
+ * - The motors do not start while a person moves the pieces, and stop when a person moves one.
+ *   A clear move of the user is sent then, and the motors finish the reply of the opponent after it.
  * - The board may stand either way round. The view follows the pieces, unless the user wants [matchScreen].
  */
 class GameCore(private val output: Output, timing: Timing = Timing()) {
@@ -80,6 +87,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         fun stopBoard()
         fun lights(squares: Map<Int, Light>)
         fun play(move: Move, attempt: Int)
+        fun nextPuzzle()
         fun status(status: Status)
         fun sight(sight: Sight)
         fun journal(text: String)
@@ -121,6 +129,10 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         private set
     /** Send the moves of the user in games against people too. */
     var playPeople = false
+    /** Open the next puzzle after a solved one. */
+    var nextPuzzle = false
+    private var solvedAt = 0L
+    private var nextAsked = false
     /** The motors turn the pieces around, so that the board always stands as on the screen. */
     var matchScreen = false
         private set
@@ -130,6 +142,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     private var want: Placement? = null
     private var wantBefore: Placement? = null
     private var wantSince = 0L
+    private var wantSettle = 0L
     private var loadedAt = 0L
     private var lastMove: List<Int> = emptyList()
 
@@ -217,10 +230,19 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             page = next
             output.journal("page: $next")
             val usable = next.mode != Mode.UNKNOWN && next.missing.isEmpty()
+            if (next.solved && before?.solved != true) {
+                solvedAt = now
+                nextAsked = false
+            }
             if (position == null) loadedAt = now
             if (position == null || before?.flipped != next.flipped) checkView = true
+            val previous = position
             position = next.fen?.takeIf { usable }?.let(Position::fromFen)
             candidates = findCandidates(next)
+            if (position?.placement != want) {
+                val oneMove = previous?.run { legalMoves().any { play(it).placement == position?.placement } } ?: false
+                wantSettle = if (oneMove) timing.pageSettle else timing.newPosition
+            }
             changeWant(position?.placement, now)
             updateTurn(now)
         }
@@ -352,10 +374,22 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             board == null -> return show(Phase.NO_POSITION, Text("The board does not answer. Lift a piece and put it back.", "El tablero no responde. Levanta una pieza y vuelve a ponerla."))
         }
         if (motionRunning(board, want, now)) return
-        if (board != want && ended.let { it != null && userWasFaster(board, want, it) }) {
-            ended = null
-            armed = view(want)
-            attempts = 0
+        if (nextPuzzle && page.solved && !nextAsked && now - solvedAt >= timing.nextPuzzle) {
+            nextAsked = true
+            output.journal("next puzzle")
+            output.nextPuzzle()
+        }
+        val ended = ended
+        if (board != want && ended != null && armed != view(want)) {
+            if (userWasFaster(board, want, ended)) {
+                this.ended = null
+                armed = view(want)
+                attempts = 0
+            } else if (finished(board, want, ended) in candidates) {
+                output.journal("the motors stopped, because the user moves: ${describe(want, finished(board, want, ended)!!)}")
+                armed = view(want)
+                attempts = 0
+            }
         }
         val again = suspect != null || problem != null || attempts > 0
         if (now - piecesAskedAt >= if (again) timing.placesAgain else timing.placesEvery) {
@@ -423,6 +457,18 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         return byHand
     }
 
+    /**
+     * The motors stop when a hand moves a piece. This is [board] as if they had finished the reply of the opponent.
+     * Only for a single move: in a whole setup it is not clear what the motors have done and what the hand.
+     */
+    private fun finished(board: Placement, want: Placement, ended: Motion): Placement? {
+        val byMotors = view(ended.start).diff(want)
+        if (ended.target != view(want) || byMotors.size > 4) return null
+        val cells = board.cells.toCharArray()
+        for (square in byMotors) cells[square] = want[square]
+        return Placement(String(cells))
+    }
+
     private fun inSync(page: Page, want: Placement, now: Long) {
         armed = view(want)
         ended = null
@@ -433,6 +479,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         light(lastMove.associateWith { Light.GREEN })
         val problem = problem
         when {
+            page.solved -> show(Phase.OVER, Text("Puzzle solved", "Problema resuelto"))
             page.over -> show(Phase.OVER, Text("Game over", "Partida terminada"))
             problem != null -> show(Phase.BAD_PLACE, problem.text)
             page.mode == Mode.PEOPLE && page.userIsWhite == null ->
@@ -444,12 +491,13 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     }
 
     private fun userMoves(page: Page, board: Placement, want: Placement, now: Long) {
+        val candidate = candidates[board] ?: ended?.let { candidates[finished(board, want, it)] }
         val pending = pending
         if (pending != null) {
             if (now < pending.deadline) return show(Phase.SENDING, Text("Sending ${pending.move}", "Enviando ${pending.move}"))
             // The page still shows the old position, so the move was not played.
             this.pending = null
-            if (candidates[board]?.move == pending.move) {
+            if (candidate?.move == pending.move) {
                 if (pending.attempt < 2 && page.maySend && !page.over) return play(pending.move, pending.attempt + 1, now)
                 output.journal("page did not accept ${pending.move}")
                 refused = pending.move
@@ -458,7 +506,6 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         }
         if (page.over) return show(Phase.OVER, Text("Game over", "Partida terminada"))
         val still = now - boardSince
-        val candidate = candidates[board]
         if (candidate != null && candidate.move != refused) {
             if (!page.maySend) {
                 light(want.diff(board).associateWith { Light.BLUE })
@@ -513,7 +560,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     }
 
     private fun drive(board: Placement, want: Placement, now: Long) {
-        if (now - wantSince < timing.pageSettle) return show(Phase.MOVING, Text("The position changed", "La posición ha cambiado"))
+        if (now - wantSince < wantSettle) return show(Phase.MOVING, Text("The position changed", "La posición ha cambiado"))
         // While chess.com loads a game, it first shows the start position.
         if (now - loadedAt < timing.pageLoad) return show(Phase.MOVING, Text("The page is loading", "Cargando la página"))
         val noGameYet = page?.userIsWhite == null && page?.mode in setOf(Mode.BOT, Mode.PEOPLE) && want.toFen() == START_PIECES

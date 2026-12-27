@@ -13,6 +13,7 @@ function open(pathname, game, { tag = true } = {}) {
   const posted = [];
   const timers = [];
   const touches = [];
+  const controls = { icons: {}, clicks: 0 }; // icons: colour of the button by the name of its icon
   const element = {
     game,
     classList: { contains: () => false },
@@ -24,14 +25,24 @@ function open(pathname, game, { tag = true } = {}) {
   vm.runInNewContext(source, {
     window,
     location: { pathname },
-    document: { querySelectorAll: () => (tag ? [element] : []), addEventListener() {} },
+    document: {
+      querySelectorAll: () => (tag ? [element] : []),
+      querySelector(selector) {
+        assert.ok(selector.startsWith('.primary-control-buttons-component button'));
+        const colour = selector.match(/data-variant="(\w+)"/)[1];
+        const glyph = selector.match(/data-glyph="([\w-]+)"/);
+        const found = Object.entries(controls.icons).some(([icon, value]) => value === colour && (!glyph || glyph[1] === icon));
+        return found ? { closest: () => ({ click: () => { controls.clicks++; } }) } : null;
+      },
+      addEventListener() {},
+    },
     Date: { now: () => clock },
     setTimeout: (run) => run(),
     setInterval: (run) => timers.push(run),
     PointerEvent: class { constructor(type, options) { Object.assign(this, options, { type }); } },
   });
   return {
-    posted, touches, element, window,
+    posted, touches, element, window, controls,
     pages: () => posted.filter((message) => message.type === 'page'),
     tick: (ms = 300) => { clock += ms; timers.forEach((run) => run()); },
     order: (order) => window.chessboardBridge.onmessage({ data: JSON.stringify({ type: 'play', attempt: 1, ...order }) }),
@@ -59,7 +70,7 @@ test('reads the board and reports changes once', () => {
   page.tick();
   page.tick();
   assert.deepEqual(page.pages(), [
-    { type: 'page', mode: 'BOT', fen: START, side: 2, flipped: true, over: false, raw: 'playing', missing: [] },
+    { type: 'page', mode: 'BOT', fen: START, side: 2, flipped: true, over: false, solved: false, raw: 'playing', missing: [] },
   ]);
   game.fen = START.replace(' w ', ' b ');
   game.handlers.Move();
@@ -115,7 +126,7 @@ test('a diagram on a page without a game is no change of chess.com', () => {
 test('works without the optional functions', () => {
   const page = open('/analysis', { getFEN: () => START, move() {} });
   page.tick();
-  assert.deepEqual({ ...page.pages()[0] }, { type: 'page', mode: 'ANALYSIS', fen: START, side: 0, flipped: false, over: false, raw: '', missing: [] });
+  assert.deepEqual({ ...page.pages()[0] }, { type: 'page', mode: 'ANALYSIS', fen: START, side: 0, flipped: false, over: false, solved: false, raw: '', missing: [] });
 });
 
 test('plays a move, then tries by touch, and passes the promotion', () => {
@@ -141,6 +152,30 @@ test('sends a move to a person only with permission, and only in a game of the u
   assert.deepEqual(play('/game/live/1', {}, { people: false }), [0, 'refused']);
   assert.deepEqual(play('/game/live/1', { getPlayingAs: () => undefined }, { people: true }), [0, 'refused'], 'a game of other people');
   assert.deepEqual(play('/home', {}, { people: true }), [0, 'refused']);
+});
+
+test('opens the next puzzle only after the user solved this one', () => {
+  const SOLVED = { 'arrow-spin-undo': 'secondary', 'arrow-chevron-right': 'primary' };
+  const FAILED = { 'arrow-spin-undo': 'danger', 'arrow-chevron-right': 'secondary' };
+  const PLAYING = { 'device-bulb-glow': 'secondary' };
+  const run = (address, ...steps) => {
+    let side = 1;
+    const page = open(address, fakeGame({ getPlayingAs: () => side }));
+    for (const icons of steps) {
+      side = icons === PLAYING ? 1 : undefined;
+      page.controls.icons = icons;
+      page.tick();
+    }
+    const { solved } = page.pages().at(-1);
+    page.order({ type: 'next' });
+    return [solved, page.controls.clicks, page.posted.at(-1).found];
+  };
+  assert.deepEqual(run('/puzzles/rated', PLAYING, SOLVED), [true, 1, true]);
+  assert.deepEqual(run('/puzzles/rated', PLAYING, FAILED), [false, 0, false]);
+  assert.deepEqual(run('/puzzles/rated', PLAYING, FAILED, SOLVED), [false, 0, false], 'the solution was shown');
+  assert.deepEqual(run('/puzzles/rated', PLAYING, FAILED, PLAYING, SOLVED), [true, 1, true], 'solved after "Retry"');
+  assert.deepEqual(run('/puzzles/rated', SOLVED), [false, 0, false], 'a page that opens like this');
+  assert.deepEqual(run('/play/computer', PLAYING, SOLVED), [false, 0, false]);
 });
 
 test('never sends a move in a game against a person or on an unknown page', () => {

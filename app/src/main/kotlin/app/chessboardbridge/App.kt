@@ -26,6 +26,11 @@ class App : Application() {
 
     var onScreen: ((Screen) -> Unit)? = null
 
+    /** Asks the user about a board with this address. Set while the user sees the app. */
+    var onOtherBoard: ((String) -> Unit)? = null
+    private val askedBoards = mutableSetOf<String>()
+    private lateinit var radio: DrivenRadio
+
     private val handler = Handler(Looper.getMainLooper())
     private var ticking = false
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
@@ -43,7 +48,8 @@ class App : Application() {
         super.onCreate()
         log = DiagnosisLog(File(filesDir, "logs"))
         log.add("app", "start\n${header()}")
-        val radio = newRadio(this, log)
+        radio = newRadio(this, log)
+        radio.onOther = { address -> onOtherBoard?.let { ask -> if (askedBoards.add(address)) ask(address) } }
         page = PageLink(this, log, onPage = { bridge.onPage(it, now) }, onGone = { bridge.onPageGone(now) })
         val defaults = Timing()
         val saved = defaults.copy(
@@ -53,6 +59,7 @@ class App : Application() {
         bridge = Bridge(radio, page, log, timing = saved) { onScreen?.invoke(it) }
         logTiming()
         bridge.playPeople = settings.getBoolean("playPeople", false)
+        bridge.nextPuzzle = settings.getBoolean("nextPuzzle", false)
         if (settings.getBoolean("matchScreen", false)) bridge.orient(true, settings.getBoolean("otherSide", false), now)
         radio.driver = bridge.driver
     }
@@ -67,6 +74,12 @@ class App : Application() {
         bridge.playPeople = on
         settings.edit().putBoolean("playPeople", on).apply()
         log.add("app", "play against people: $on")
+    }
+
+    fun saveNextPuzzle(on: Boolean) {
+        bridge.nextPuzzle = on
+        settings.edit().putBoolean("nextPuzzle", on).apply()
+        log.add("app", "next puzzle by itself: $on")
     }
 
     fun saveMatchScreen(on: Boolean) {
@@ -84,7 +97,10 @@ class App : Application() {
 
     private fun logTiming() = log.add("app", "move delay ${bridge.timing.moveDelay} ms, move restore ${bridge.timing.moveRestore} ms")
 
+    fun useBoard(address: String) = radio.use(address)
+
     fun connect() {
+        askedBoards.clear()
         bridge.driver.connect(now)
         LinkService.start(this)
         startTicking()

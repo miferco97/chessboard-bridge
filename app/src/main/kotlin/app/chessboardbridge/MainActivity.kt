@@ -100,6 +100,7 @@ class MainActivity : Activity() {
         super.onStart()
         app.visible = true
         app.onScreen = shower
+        app.onOtherBoard = { address -> explain(R.string.other_board, R.string.connect) { app.useBoard(address) } }
         show(app.bridge.screen)
         reopenAfterCrash()
     }
@@ -112,6 +113,7 @@ class MainActivity : Activity() {
         // Android 11 and older can start the next screen before this one ends.
         if (app.onScreen === shower) {
             app.onScreen = null
+            app.onOtherBoard = null
             app.visible = false
         }
         super.onStop()
@@ -145,7 +147,7 @@ class MainActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.webChromeClient = WebChromeClient()
-        val works = app.page.attach(web) {
+        val works = app.page.attach(web, onOtherSite = { open(Intent(Intent.ACTION_VIEW, it)) }) {
             val last = web.url ?: app.language.address(BOTS)
             (web.parent as? ViewGroup)?.removeView(web)
             web.destroy()
@@ -269,6 +271,7 @@ class MainActivity : Activity() {
                 drawable.level = ((4.5 + 0.12 * battery.percent) / 24 * 10_000).toInt()
                 val colour = if (battery.charging) R.color.good_icon else if (battery.percent < 20) R.color.low else R.color.text
                 setColorFilter(getColor(if (bad) R.color.text else colour))
+                foreground = if (battery.charging) getDrawable(R.drawable.ic_bolt) else null
             }
         }
         val action = findViewById<Button>(R.id.action)

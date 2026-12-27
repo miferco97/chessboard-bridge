@@ -29,6 +29,8 @@ data class LinkTiming(
     val retryDelays: List<Long> = listOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000),
     val openTimeout: Long = 45_000,
     val firstReport: Long = 2_500,
+    /** New connections to a board that sends no position, before the app stays connected and explains it. */
+    val silentLinks: Int = 5,
     val writeGap: Long = 100,
     val writeTimeout: Long = 4_000,
     val heartbeat: Long = 30_000,
@@ -121,7 +123,7 @@ class BoardDriver(
         wakeTries = 0
         heardReport = false
         reader = MoveProtocol.Reader()
-        change(Link.WAKING, Text(details, details), now)
+        change(Link.WAKING, if (silentLinks > 0) STARTING else Text(details, details), now)
         wake(now)
         pump(now)
     }
@@ -163,11 +165,11 @@ class BoardDriver(
     fun onResponseData(data: ByteArray, now: Long) = listener.onBoardMessage(reader.response(data), now)
 
     private fun open(now: Long) {
-        change(Link.CONNECTING, Text("try ${failures + 1}", "intento ${failures + 1}"), now)
+        change(Link.CONNECTING, if (silentLinks > 0) STARTING else Text("try ${failures + 1}", "intento ${failures + 1}"), now)
         radio.open()
     }
 
-    /** Some boards connect but send no position until reports are requested again. */
+    /** After it was switched on, the board accepts a connection at once, but sends no position for 20 to 35 s. */
     private fun wake(now: Long) {
         if (wakeTries > 0 && now - since < wakeTries * timing.firstReport) return
         if (wakeTries < 3) {
@@ -176,9 +178,13 @@ class BoardDriver(
             return
         }
         silentLinks++
-        // Reconnecting twice did not help: stay connected and let the screen explain it.
-        if (silentLinks > 2) ready(Text("connected, but the board sends no position", "conectado, pero el tablero no responde"), now)
-        else fail(Text("the board sends no position. Wait for its solid green light", "el tablero no responde. Espera a que su luz verde quede fija"), now)
+        if (silentLinks >= timing.silentLinks) {
+            return ready(Text("connected, but the board sends no position", "conectado, pero el tablero no responde"), now)
+        }
+        radio.close()
+        reset()
+        retryAt = now + timing.retryDelays[0]
+        change(Link.WAITING, STARTING, now)
     }
 
     private fun ready(reason: Text, now: Long) {
@@ -222,5 +228,13 @@ class BoardDriver(
         since = now
         journal.add("link", "$next: $reason")
         listener.onLink(next, reason, now)
+    }
+
+    companion object {
+        /** The reason of every step while the app waits for a board that starts. */
+        val STARTING = Text(
+            "The board is starting. Wait until its green light stays on",
+            "El tablero se está encendiendo. Espera a que su luz verde quede fija",
+        )
     }
 }

@@ -13,3 +13,7 @@ local.properties
 *.keystore
 bugreport*.zip
 logs/
+*.log
+*.log.last
+*.pcap
+keystore.properties

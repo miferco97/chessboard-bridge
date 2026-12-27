@@ -66,6 +66,9 @@
                 <Switch android:id="@+id/people" style="@style/Setting" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/play_people" />
                 <TextView style="@style/PageText" android:text="@string/play_people_hint" />
 
+                <Switch android:id="@+id/puzzle" style="@style/Setting" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/next_puzzle" />
+                <TextView style="@style/PageText" android:text="@string/next_puzzle_hint" />
+
                 <Switch android:id="@+id/match" style="@style/Setting" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/match_screen" />
                 <TextView style="@style/PageText" android:text="@string/match_screen_hint" />
                 <Button android:id="@+id/turn" style="@style/Action" android:layout_width="match_parent" android:layout_marginTop="6dp" android:text="@string/turn" />

@@ -32,6 +32,13 @@ import java.util.UUID
 /** A radio that reports to a [BoardDriver]. */
 interface DrivenRadio : Radio {
     var driver: BoardDriver
+
+    /** Gets the address of a board that is near, when the last board is not. The user must accept it with [use]. */
+    var onOther: (String) -> Unit
+        get() = {}
+        set(_) = Unit
+
+    fun use(address: String) = Unit
 }
 
 /**
@@ -41,6 +48,7 @@ interface DrivenRadio : Radio {
 @SuppressLint("MissingPermission") // MainActivity asks for the permissions before it connects.
 class AndroidRadio(private val context: Context, private val journal: Journal) : DrivenRadio {
     override lateinit var driver: BoardDriver
+    override var onOther: (String) -> Unit = {}
 
     // Two handlers, so that clearing a time limit never drops a Bluetooth event.
     private val events = Handler(Looper.getMainLooper())
@@ -54,6 +62,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
     private var mtu = 23
     private var opened = false
     private var scanNext = false
+    private var other: String? = null
 
     private val now get() = SystemClock.elapsedRealtime()
 
@@ -77,6 +86,11 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
             known != null && !scanNext -> connect(adapter.getRemoteDevice(known))
             else -> search(adapter)
         }
+    }
+
+    override fun use(address: String) {
+        settings.edit().putString("address", address).apply()
+        driver.hurry(now)
     }
 
     override fun close() {
@@ -110,7 +124,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
 
     /** Reports the loss later, because [BoardDriver] is still inside [open]. */
     private fun lose(reason: Text) {
-        // After a failed direct connection, look for the board again: it may have a new address.
+        // After a failed direct connection, search: Android often reaches a board only after it has seen it.
         if (!opened) scanNext = !scanNext
         timer.post { driver.onLost(reason, now) }
     }
@@ -121,6 +135,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
         timer.removeCallbacksAndMessages(null)
         timer.postDelayed({
             journal.add("radio", "no answer: $step")
+            other?.let(onOther)
             lose(failure)
         }, seconds * 1000)
     }
@@ -140,6 +155,16 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
             override fun onScanResult(type: Int, result: ScanResult) {
                 val name = result.scanRecord?.deviceName ?: return
                 if (scan !== this || !name.startsWith(MoveProtocol.NAME, ignoreCase = true)) return
+                // Any device can use this name, so only the user can accept another board.
+                val known = settings.getString("address", null)
+                if (known != null && known != result.device.address) {
+                    if (other == null) {
+                        other = result.device.address
+                        limit("another board is near, wait for the last one", 5, Text("your board is not here, but another one is", "no aparece tu tablero, pero hay otro cerca"))
+                    }
+                    return
+                }
+                other = null
                 journal.add("radio", "found $name, signal ${result.rssi} dBm")
                 stopScan()
                 connect(result.device)
@@ -150,6 +175,7 @@ class AndroidRadio(private val context: Context, private val journal: Journal) :
             }
         }
         scan = callback
+        other = null
         limit("search for the board", 20, Text("board not found. Is it switched on?", "no se encuentra el tablero. ¿Está encendido?"))
         scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
     }

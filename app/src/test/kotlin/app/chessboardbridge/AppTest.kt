@@ -7,11 +7,15 @@ import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothGattService
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanRecord
+import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Looper
 import android.view.View
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.widget.Button
 import android.widget.FrameLayout
@@ -36,6 +40,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 import java.time.Duration
 import java.util.UUID
@@ -102,10 +108,42 @@ class AppTest {
         page().run { view.findViewById<Switch>(R.id.people).isChecked = true; save() }
         assertTrue(app.bridge.playPeople && page().view.findViewById<Switch>(R.id.people).isChecked)
         assertTrue(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("playPeople", false))
+        assertEquals("off until the user wants it", false, app.bridge.nextPuzzle)
+        page().run { view.findViewById<Switch>(R.id.puzzle).isChecked = true; save() }
+        assertTrue(app.bridge.nextPuzzle && page().view.findViewById<Switch>(R.id.puzzle).isChecked)
+        assertTrue(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("nextPuzzle", false))
         page().view.findViewById<Button>(R.id.defaults).performClick()
         assertEquals(800L to 2_000L, app.bridge.timing.run { moveDelay to moveRestore })
         assertEquals(false, app.bridge.matchScreen)
         assertEquals(false, app.bridge.playPeople)
+        assertEquals(false, app.bridge.nextPuzzle)
+    }
+
+    /** The app shows no address, so a copy of the chess.com login on another site would look real. */
+    @Test fun otherSitesOpenInTheBrowser() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        val web = activity.findViewById<FrameLayout>(R.id.page).getChildAt(0) as WebView
+        /** The address that the browser gets, "here" when the page stays in the app, or null. */
+        fun follow(address: String, mainFrame: Boolean = true): String? {
+            val request = object : WebResourceRequest {
+                override fun getUrl() = Uri.parse(address)
+                override fun isForMainFrame() = mainFrame
+                override fun isRedirect() = false
+                override fun hasGesture() = true
+                override fun getMethod() = "GET"
+                override fun getRequestHeaders() = emptyMap<String, String>()
+            }
+            val stopped = web.webViewClient.shouldOverrideUrlLoading(web, request)
+            return shadowOf(activity).nextStartedActivity?.dataString ?: "here".takeUnless { stopped }
+        }
+        for (address in listOf("https://www.chess.com/login", "https://chess.com/", "https://support.chess.com/en", "https://WWW.Chess.com/play")) {
+            assertEquals("here", follow(address))
+        }
+        for (address in listOf("https://example.org/login", "https://notchess.com/", "https://chess.com.example.org/", "https://www.chess.com@example.org/", "http://example.org/")) {
+            assertEquals(address, follow(address))
+        }
+        assertEquals("a part of the page, such as a video", "here", follow("https://example.org/video", mainFrame = false))
+        assertEquals("no other app starts", null, follow("intent://example.org/#Intent;scheme=market;end"))
     }
 
     /** Changes the language in the settings, as a user does. The chess.com page must stay the same object. */
@@ -209,6 +247,21 @@ class AppTest {
         assertEquals(emptyList<Throwable>(), errors)
     }
 
+    @Test fun boltShowsOnlyWhileTheBoardCharges() {
+        allow()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        app.getSharedPreferences("board", Context.MODE_PRIVATE).edit().putString("address", ADDRESS).commit()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.findViewById<Button>(R.id.action).performClick()
+        report(serve(0))
+        for (charging in listOf(true, false)) {
+            app.bridge.driver.onResponseData(byteArrayOf(0x41, 2, 0x0C, if (charging) 1 else 0, 32), app.now)
+            pass(300)
+            assertEquals("32%", activity.findViewById<TextView>(R.id.batteryText).text.toString().filterNot(Char::isWhitespace))
+            assertEquals(charging, activity.findViewById<View>(R.id.batteryIcon).foreground != null)
+        }
+    }
+
     @Test fun screenStaysOnWithTheSettingsOpen() {
         allow()
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
@@ -238,6 +291,65 @@ class AppTest {
         assertTrue(reason, "Bluetooth is off" in reason)
         app.disconnect()
         assertEquals(Link.OFF, app.bridge.driver.link)
+    }
+
+    /** Any device can use the name of the board. */
+    @Test fun anotherBoardIsUsedOnlyWhenTheUserAgrees() {
+        allow()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        val stored = app.getSharedPreferences("board", Context.MODE_PRIVATE)
+        stored.edit().putString("address", ADDRESS).commit()
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        activity.findViewById<Button>(R.id.action).performClick()
+        val before = ShadowDialog.getLatestDialog()
+        fun connections(address: String) = shadowOf(adapter.getRemoteDevice(address)).bluetoothGatts.size
+        fun failDirect(address: String) {
+            val gatt = shadowOf(adapter.getRemoteDevice(address)).bluetoothGatts.last()
+            shadowOf(gatt).gattCallback.onConnectionStateChange(gatt, 133, BluetoothGatt.STATE_DISCONNECTED)
+            pass(2_500)
+        }
+        failDirect(ADDRESS)
+        find(OTHER)
+        find(ADDRESS)
+        assertEquals("the last board wins without a question", listOf(0, 2), listOf(OTHER, ADDRESS).map(::connections))
+        failDirect(ADDRESS)
+        // The next try is a direct one again.
+        pass(3_000)
+        failDirect(ADDRESS)
+        pass(10_000)
+        assertSame("no question yet", before, ShadowDialog.getLatestDialog())
+        find(OTHER)
+        pass(5_500)
+        assertEquals("no connection without a yes", 0, connections(OTHER))
+        val dialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
+        pass(500)
+        assertEquals(1, connections(OTHER))
+        assertEquals(OTHER, stored.getString("address", null))
+        app.disconnect()
+    }
+
+    @Test fun firstBoardNeedsNoQuestion() {
+        allow()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        app.connect()
+        pass(100)
+        find(OTHER)
+        assertEquals(1, shadowOf(adapter.getRemoteDevice(OTHER)).bluetoothGatts.size)
+        app.disconnect()
+    }
+
+    /** The search finds a device with the name of the board. */
+    private fun find(address: String) {
+        val name = MoveProtocol.NAME.toByteArray()
+        val record: ScanRecord = ReflectionHelpers.callStaticMethod(
+            ScanRecord::class.java, "parseFromBytes",
+            ClassParameter.from(ByteArray::class.java, byteArrayOf((name.size + 1).toByte(), 9) + name),
+        )
+        val result = ScanResult(adapter.getRemoteDevice(address), 0, 1, 0, 0, 0, -50, 0, record, 0)
+        shadowOf(adapter.bluetoothLeScanner).scanCallbacks.toList().also { assertTrue("the app searches", it.isNotEmpty()) }
+            .forEach { it.onScanResult(1, result) }
+        pass(50)
     }
 
     /** Answers the connection steps as a board does. */
@@ -287,5 +399,6 @@ class AppTest {
 
     private companion object {
         const val ADDRESS = "AA:BB:CC:DD:EE:FF"
+        const val OTHER = "11:22:33:44:55:66"
     }
 }

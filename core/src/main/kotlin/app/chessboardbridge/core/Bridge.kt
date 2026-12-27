@@ -1,9 +1,10 @@
 package app.chessboardbridge.core
 
-/** Plays a move on the chess.com page. The result is seen in the next [Page], not returned here. */
-fun interface PagePort {
+/** Acts on the chess.com page. The result is seen in the next [Page], not returned here. */
+interface PagePort {
     /** [people]: the move may also go to a game against a person. */
     fun play(move: Move, attempt: Int, people: Boolean)
+    fun nextPuzzle()
 }
 
 /** Everything the screen shows. */
@@ -70,6 +71,7 @@ class Bridge(
     fun turnBoard(now: Long) = core.turnBoard(now)
 
     var playPeople by core::playPeople
+    var nextPuzzle by core::nextPuzzle
 
     val matchScreen get() = core.matchScreen
     val otherSide get() = core.turnedByUser
@@ -118,6 +120,8 @@ class Bridge(
     override fun lights(squares: Map<Int, Light>) = driver.send("lights", MoveProtocol.lights(squares), withReply = false)
 
     override fun play(move: Move, attempt: Int) = pagePort.play(move, attempt, core.playPeople)
+
+    override fun nextPuzzle() = pagePort.nextPuzzle()
 
     override fun status(status: Status) {
         // The log must hold the batteries and the places at this moment.

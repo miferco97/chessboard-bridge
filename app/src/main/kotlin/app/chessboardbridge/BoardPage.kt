@@ -27,6 +27,7 @@ class BoardPage(private val context: Context, private val app: App, private val 
     private val restore = view.findViewById<SeekBar>(R.id.restore)
     private val match = view.findViewById<Switch>(R.id.match)
     private val people = view.findViewById<Switch>(R.id.people)
+    private val puzzle = view.findViewById<Switch>(R.id.puzzle)
 
     // The ranges and steps are those of the Chessnut Next app.
     private val moveDelay get() = delay.progress * 50L
@@ -64,6 +65,8 @@ class BoardPage(private val context: Context, private val app: App, private val 
         match.setOnCheckedChangeListener { _, _ -> save() }
         people.isChecked = app.bridge.playPeople
         people.setOnCheckedChangeListener { _, _ -> save() }
+        puzzle.isChecked = app.bridge.nextPuzzle
+        puzzle.setOnCheckedChangeListener { _, _ -> save() }
         view.findViewById<Button>(R.id.defaults).setOnClickListener { useDefaults() }
         view.findViewById<Button>(R.id.turn).setOnClickListener { app.turnBoard() }
         view.findViewById<RadioGroup>(R.id.language).run {
@@ -105,6 +108,7 @@ class BoardPage(private val context: Context, private val app: App, private val 
         set(Timing())
         match.isChecked = false
         people.isChecked = false
+        puzzle.isChecked = false
         save()
     }
 
@@ -113,6 +117,7 @@ class BoardPage(private val context: Context, private val app: App, private val 
         if (moveDelay != now.moveDelay || moveRestore != now.moveRestore) app.saveTiming(moveDelay, moveRestore)
         if (match.isChecked != app.bridge.matchScreen) app.saveMatchScreen(match.isChecked)
         if (people.isChecked != app.bridge.playPeople) app.savePlayPeople(people.isChecked)
+        if (puzzle.isChecked != app.bridge.nextPuzzle) app.saveNextPuzzle(puzzle.isChecked)
     }
 
     fun show(screen: Screen) {

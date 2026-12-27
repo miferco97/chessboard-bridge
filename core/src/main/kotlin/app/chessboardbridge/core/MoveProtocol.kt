@@ -41,9 +41,12 @@ object MoveProtocol {
     private const val CODES = ".qkbpnRPrBNQK"
     private const val POSITION_LENGTH = 38
 
-    /** Asks the board to move its pieces to this position. The last byte 0 is the vendor app's choice. */
+    /**
+     * Asks the board to move its pieces to this position. With the last byte 1 the motors stop when a hand moves a piece.
+     * With 0 the board works against the hand and is silent for 8 s.
+     */
     fun target(placement: Placement): ByteArray =
-        bytes(0x42, 0x21) + pack { CODES.indexOf(placement[it]).coerceAtLeast(0) } + 0
+        bytes(0x42, 0x21) + pack { CODES.indexOf(placement[it]).coerceAtLeast(0) } + 1
 
     fun lights(squares: Map<Int, Light>): ByteArray = bytes(0x43, 0x20) + pack { squares[it]?.code ?: 0 }
 

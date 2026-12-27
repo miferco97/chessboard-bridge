@@ -274,12 +274,26 @@ class BridgeTest {
         board.neverReports = true
         start()
         waitFor(Phase.NO_POSITION, 120_000)
-        assertEquals(3, board.opens, "two fresh connections, then an explanation on the screen")
+        assertEquals(5, board.opens, "four fresh connections, then an explanation on the screen")
         run(16_000)
         assertTrue("does not answer" in status.text.en, "$status")
         board.neverReports = false
         waitFor(Phase.IN_SYNC, 5_000)
-        assertEquals(3, board.opens, "a board that wakes up late needs no new connection")
+        assertEquals(5, board.opens, "a board that wakes up late needs no new connection")
+    }
+
+    /** The real board accepted the connection at once, but sent its first position 21 and 33 s after it was switched on. */
+    @Test fun boardThatWasJustSwitchedOnConnectsSoonAndSaysWhy() = Table(8).run {
+        board.neverReports = true
+        val on = world.now
+        start()
+        run(12_000)
+        val texts = mutableSetOf<Text?>()
+        run(20_000) { texts += bridge.screen.linkReason; false }
+        assertEquals<Set<Text?>>(setOf(BoardDriver.STARTING), texts, "one calm text, not a new one at each try")
+        run(33_000 - (world.now - on))
+        board.neverReports = false
+        waitFor(Phase.IN_SYNC, 4_000)
     }
 
     @Test fun refusedMoveIsTriedTwiceAndTakenBack() = ready(Table(9)).run {
@@ -421,6 +435,7 @@ class BridgeTest {
                 override fun stopBoard() = Unit
                 override fun lights(squares: Map<Int, Light>) = Unit
                 override fun play(move: Move, attempt: Int) { sent += move.toString() }
+                override fun nextPuzzle() = Unit
                 override fun status(status: Status) = Unit
                 override fun journal(text: String) = Unit
             })
@@ -445,6 +460,7 @@ class BridgeTest {
         val sent = mutableListOf<String>()
         val targets = mutableListOf<Placement>()
         var status: Status? = null
+        var puzzles = 0
         val core = GameCore(this)
         override fun moveBoard(target: Placement) { targets += target }
         override fun askPosition() = Unit
@@ -453,6 +469,7 @@ class BridgeTest {
         override fun stopBoard() = Unit
         override fun lights(squares: Map<Int, Light>) = Unit
         override fun play(move: Move, attempt: Int) { sent += move.toString() }
+        override fun nextPuzzle() { puzzles++ }
         override fun status(status: Status) { this.status = status }
         override fun journal(text: String) = Unit
 
@@ -534,8 +551,8 @@ class BridgeTest {
         val after = Position.fromFen("4k3/8/8/8/8/8/8/4KB2 w - - 0 1")!!
         assertEquals("....k.......................................................K...", before.placement.cells.replace('B', '.'))
         page(after, "w", 5_000)
-        ticks(5_000, 5_300)
-        core.onMotorsSent(5_300)
+        ticks(5_000, 5_800)
+        core.onMotorsSent(5_800)
         val stuck = after.play(after.move("f1e2")).placement
         for (now in 7_000L..7_600L step 100) core.onBoard(stuck, now)
         ticks(7_600, 12_000)
@@ -645,6 +662,89 @@ class BridgeTest {
         assertEquals(before.placement, targets.firstOrNull())
     }
 
+    @Test fun puzzleIsSetUpInOneMotion() = Rig(Mode.PUZZLE).run {
+        start("k3Q3/pp6/8/8/8/8/8/6K1 b - - 2 2")
+        // A new puzzle first shows the position before the last move of the opponent.
+        page(Position.fromFen("kQ3r2/pp6/4N3/8/8/8/8/6K1 b - - 0 1")!!, "b", 10_000)
+        ticks(10_000, 10_500)
+        val puzzle = Position.fromFen("kr6/pp6/4N3/8/8/8/8/6K1 w - - 0 2")!!
+        page(puzzle, "w", 10_520)
+        ticks(10_600, 11_000)
+        assertEquals(listOf(puzzle.placement), targets)
+    }
+
+    /** Real case: the reply was h7h5, and the user moved the rook while the pawn was still on its way. */
+    private fun Rig.motorsStopAtTheHand(change: (String) -> String): Position {
+        val before = start("1nb1k2r/rp2p2p/3p2p1/p1p2p2/2BbPP1P/3P2P1/PP5K/4RN2 b k - 1 20")
+        val after = before.play(before.move("h7h5"))
+        page(after, "w", 5_000)
+        ticks(5_000, 5_200)
+        core.onMotorsSent(5_200)
+        assertEquals(listOf(after.placement), targets)
+        val stopped = Placement(change(before.placement.cells))
+        for (now in 6_300L..7_600L step 100) { core.onBoard(stopped, now); core.tick(now) }
+        return after
+    }
+
+    @Test fun moveDuringAMotionIsSentAndNotTakenBack() = Rig().run {
+        val after = motorsStopAtTheHand { it.replaceRange(57, 61, "R...") }
+        assertEquals(listOf("e1b1"), sent)
+        assertEquals(1, targets.size, "the motors do not take the move back")
+        val both = after.play(after.move("e1b1"))
+        page(both, "b", 7_700)
+        ticks(7_700, 11_000)
+        assertEquals(both.placement, targets.last(), "then they finish the reply of the opponent")
+        assertEquals(listOf("e1b1"), sent)
+    }
+
+    @Test fun pieceLiftedDuringAMotionCanStillBePutDown() = Rig().run {
+        val after = motorsStopAtTheHand { it.replaceRange(60, 61, ".") }
+        assertEquals(1, targets.size, "the motors wait for the hand")
+        val put = Placement(after.placement.cells.replaceRange(57, 61, "R...").replaceRange(15, 16, "p").replaceRange(31, 32, "."))
+        for (now in 8_000L..9_000L step 100) { core.onBoard(put, now); core.tick(now) }
+        assertEquals(listOf("e1b1"), sent)
+        assertEquals(1, targets.size)
+    }
+
+    @Test fun moveDuringAMotionMustBeClear() {
+        // Not allowed, on a square of the motors, a piece in the hand, and two moves at once.
+        val changes = listOf<(String) -> String>(
+            { it.replaceRange(60, 61, ".").replaceRange(51, 52, "R") },
+            { it.replaceRange(15, 16, "R").replaceRange(60, 61, ".") },
+            { it.replaceRange(60, 61, ".") },
+            { it.replaceRange(57, 61, "R...").replaceRange(48, 49, ".").replaceRange(40, 41, "P") },
+        )
+        for (change in changes) Rig().run {
+            motorsStopAtTheHand(change)
+            assertEquals(emptyList(), sent)
+        }
+    }
+
+    @Test fun nextPuzzleComesOnceAndOnlyWhenTheUserWantsIt() = Rig(Mode.PUZZLE).run {
+        val before = start("k7/pp6/8/1Q6/8/8/8/6K1 w - - 1 2")
+        val after = before.play(before.move("b5e8"))
+        val solved = Page(Mode.PUZZLE, "${after.placement.toFen()} b - - 2 2", solved = true)
+        core.onBoard(after.placement, 1_000)
+        core.onPage(solved, 2_000)
+        ticks(2_000, 9_000)
+        assertEquals(0, puzzles, "off until the user wants it")
+        assertEquals("Puzzle solved", status?.text?.en)
+        core.nextPuzzle = true
+        core.onPage(solved.copy(solved = false), 10_000)
+        core.onPage(solved, 10_300)
+        ticks(10_300, 12_200)
+        assertEquals(0, puzzles, "some time to look at the solution")
+        ticks(12_300, 20_000)
+        assertEquals(1, puzzles)
+    }
+
+    @Test fun replyOfTheOpponentStartsTheMotorsAtOnce() = Rig().run {
+        val before = start("4k3/3p4/8/8/8/8/4P3/4K3 b - - 0 1")
+        page(before.play(before.move("d7d5")), "w", 10_000)
+        ticks(10_100, 10_200)
+        assertEquals(1, targets.size)
+    }
+
     @Test fun secondAttemptChecksTheModeAgain() = Rig().run {
         val before = start("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1")
         core.onBoard(before.play(before.move("e2e4")).placement, 5_000)
@@ -676,17 +776,20 @@ class BridgeTest {
     @Test fun wholeGamesWithFaults() {
         var moves = 0
         var faults = 0
+        var puzzles = 0
+        var early = 0
         for (seed in 1..(System.getenv("GAMES")?.toInt() ?: 40)) Table(
-            seed, seed % 2 == 0, streams = seed % 3 != 0, mode = if (seed % 5 < 2) Mode.PEOPLE else Mode.BOT, reversed = seed % 7 < 3,
+            seed, seed % 2 == 0, streams = seed % 3 != 0, mode = when (seed % 5) { 0, 1 -> Mode.PEOPLE; 2 -> Mode.PUZZLE; else -> Mode.BOT }, reversed = seed % 7 < 3,
         ).run {
             bridge.playPeople = true
+            bridge.nextPuzzle = true
             start()
             if (!page.usersTurn) page.reply()
             val intended = mutableListOf<Move>()
             for (turn in 1..40) {
                 val ok = run(400_000) {
                     if (status.phase == Phase.STUCK) board.hand(view(page.placement))
-                    status.phase == Phase.OVER || page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == intended.size
+                    status.phase == Phase.OVER && page.mode != Mode.PUZZLE || page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == intended.size
                 }
                 assertTrue(ok, "seed $seed turn $turn: $status\n${journal.takeLast(30).joinToString("\n")}")
                 assertEquals(view(page.placement), board.pieces, "seed $seed turn $turn")
@@ -721,15 +824,48 @@ class BridgeTest {
                 if (random.nextInt(3) == 0) board.handAtTheEnd = { pieces ->
                     val next = page.position.legalMoves().filter { it.promotion == null || it.promotion == 'q' }.randomOrNull(random)
                     // A piece that the motors have just placed does not count, see userWasFaster.
-                    if (next == null || !page.usersTurn || pieces != view(page.placement) || (if (reversed) 63 - next.from else next.from) in board.placed) pieces
+                    // Nor does a move while the motors still work for an older position.
+                    if (next == null || !page.usersTurn || pieces != view(page.placement) || board.target != pieces || (if (reversed) 63 - next.from else next.from) in board.placed) pieces
                     else view(page.position.play(next).placement).also { intended += next; moves++ }
+                }
+                // The user is faster than the motors, which then stop.
+                if (random.nextInt(3) == 0) {
+                    val calls = page.calls
+                    val targets = board.targets
+                    val from = page.position
+                    fun duringMotion() {
+                        if (page.usersTurn && page.calls > calls && board.targets == targets + 1 && page.position != from) {
+                            val next = page.position.legalMoves().filter { it.promotion == null || it.promotion == 'q' }.randomOrNull(random) ?: return
+                            val moved = page.placement.diff(page.position.play(next).placement)
+                            if (moved.any { (if (reversed) 63 - it else it) in board.placed } || board.placed.size > 4) return
+                            // The motors still complete the last move of the user: then the app takes this one back.
+                            if (board.target != view(page.placement)) return
+                            val interrupted = board.handDuringMotion(
+                                change = { pieces ->
+                                    val cells = view(pieces).cells.toCharArray()
+                                    val after = page.position.play(next).placement
+                                    moved.forEach { cells[it] = after[it] }
+                                    view(Placement(String(cells)))
+                                },
+                                done = { random.nextInt(3) == 0 }, empty = { random.nextInt(3) == 0 },
+                            )
+                            if (!interrupted) return
+                            intended += next
+                            moves++
+                            early++
+                        } else if (page.calls <= calls + 1) world.after(100) { duringMotion() }
+                    }
+                    world.after(1_000) { duringMotion() }
                 }
                 userPlays(simple, complete = random.nextBoolean())
             }
             run(60_000)
             assertEquals(intended, page.userMoves, "seed $seed\n${journal.takeLast(40).joinToString("\n")}")
+            puzzles += page.puzzles
         }
-        println("whole games: $moves moves, $faults faults")
+        println("whole games: $moves moves, $faults faults, $puzzles puzzles, $early moves during a motion")
+        assertTrue(early > 50, "the user must be faster than the motors, got $early")
+        assertTrue(puzzles > 20, "the next puzzle must come, got $puzzles")
         assertFalse(moves < 500, "the test must play enough moves, got $moves")
     }
 }

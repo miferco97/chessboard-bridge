@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.view.View
 import android.widget.ImageView
 import android.widget.TextView
+import app.chessboardbridge.core.BoardDriver
 import app.chessboardbridge.core.Link
 import app.chessboardbridge.core.Phase
 import app.chessboardbridge.core.Screen
@@ -32,7 +33,8 @@ fun View.showStatus(screen: Screen, language: String) {
     val look = screen.look
     val searching = screen.link != Link.OFF && screen.link != Link.READY && screen.status.phase in setOf(Phase.OFFLINE, Phase.NO_PAGE, Phase.NO_GAME)
     findViewById<TextView>(R.id.status).put(if (searching) {
-        listOfNotNull(screen.link.label, screen.linkReason.takeIf { screen.link == Link.WAITING }).joinToString(": ") { it[language] }
+        if (screen.linkReason == BoardDriver.STARTING) BoardDriver.STARTING[language]
+        else listOfNotNull(screen.link.label, screen.linkReason.takeIf { screen.link == Link.WAITING }).joinToString(": ") { it[language] }
     } else screen.status.text[language])
     findViewById<ImageView>(R.id.statusIcon).setImageResource(look.icon)
     findViewById<View>(R.id.chip).background.mutate().setTint(look.chip?.let(context::getColor) ?: Color.TRANSPARENT)
