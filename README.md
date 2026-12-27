@@ -6,7 +6,7 @@
 </p>
 
 > [!IMPORTANT]
-> This is an independent personal project of [miferco97](https://github.com/miferco97). It has no connection to Chess.com or to the maker of the board. chess.com has not approved this app. You use it at your own risk.
+> This is an independent personal project of [miferco97](https://github.com/miferco97). It has no connection to Chess.com or to the maker of the board. chess.com has not approved this app. You use it at your own risk: see [Responsibility](#responsibility).
 
 <p align="center"><img src="docs/images/how-it-works.svg" width="880" alt="You move a piece by hand on your board. The app recognises the move over Bluetooth and plays it on the normal chess.com page. chess.com answers, and motors move the pieces of the opponent on your board."></p>
 
@@ -71,6 +71,15 @@ The line at the top shows what happens now. Touch it to open "Board and settings
 
 The settings, castling, promotion and help with problems are in [docs/use.md](docs/use.md).
 
+## Responsibility
+
+You use this app at your own risk. It comes without any warranty. As far as the law allows, the author is not liable for damage or loss that comes from its use or misuse. This includes:
+
+- **Your chess.com account:** a warning, a restriction, a closed account, a lost game or lost rating points.
+- **Your devices:** the board, its pieces and motors, and your phone or tablet.
+
+You are responsible for following the rules of chess.com, above all in games against people. Do not use this app, or a changed version of it, to cheat.
+
 ## Development
 
 The app is written in Kotlin and has two parts. `core` holds the board protocol and the game rules, without Android. `app` holds the screen, the Bluetooth link and the script for the page. The tests play whole random games against a simulated board that fails at random.
@@ -80,3 +89,7 @@ Commands, structure and repairs are in [docs/development.md](docs/development.md
 ## Contact
 
 For questions, problems and requests from chess.com, open an [issue](https://github.com/miferco97/chessboard-bridge/issues).
+
+## Licence
+
+[MIT](LICENSE). Copyright (c) 2026 miferco97.

@@ -24,7 +24,7 @@ It shows what happens now, the connection and the battery of the board:
 
 With a problem, a red window with large letters opens over the page. It says what to do, and which piece and which square. When the board can solve the problem itself, for example after a move that is not allowed, the window closes by itself. When you must do something, it stays until that is done. If it must put pieces back, the button Retry is in it.
 
-Touch the window or its cross to close it. Then the button Retry is in the line at the top. "Board and settings" still shows the whole text.
+Touch the window or its cross to close it. If the window had the button Retry, this button is then in the line at the top.
 
 ## Board and settings
 
