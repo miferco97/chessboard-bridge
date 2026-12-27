@@ -208,7 +208,7 @@ class BridgeTest {
     }
 
     @Test fun capturedPieceOnItsWayOutIsNotAWrongMove() = ready(Table(20)).run {
-        val spare = Placement(page.placement.cells.replaceRange(31, 32, "b"))
+        val spare = Placement(page.placement.cells.replaceRange(31, 32, "q"))
         board.hand(spare)
         run(1_500)
         assertEquals(Phase.USER_MOVING, status.phase)
@@ -630,6 +630,113 @@ class BridgeTest {
         }
     }
 
+    /** Seen on the real board: both white rooks stood on their squares, and the app asked the motors for a third one. */
+    @Test fun promotedPawnStandsForAPieceThatTheSetDoesNotHave() = Rig(Mode.ANALYSIS).run {
+        val before = start("1nb1kbnr/P1pppppp/8/1p6/5q2/8/1PPPBPPP/RNBQK2R w KQk - 2 2")
+        val pawnOnA8 = Placement.fromFen("Pnb1kbnr/2pppppp/8/1p6/5q2/8/1PPPBPPP/RNBQK2R")!!
+        core.onBoard(pawnOnA8, 1_000)
+        ticks(1_100, 9_000)
+        assertEquals("Elige la pieza nueva", status!!.headline?.es)
+        assertEquals("Cambia el peón de a8 por una dama o un caballo. Para otra pieza, haz esta jugada en la pantalla: el peón se queda y cuenta como esa pieza.", status!!.text.es)
+        val rook = before.play(before.move("a7a8r"))
+        page(rook, "b", 9_050)
+        ticks(9_100, 15_000)
+        assertEquals("Te toca. El peón de a8 es una torre.", status!!.text.es)
+        // The pawn moves like a rook, and only like a rook.
+        val queen = rook.play(rook.move("f4f5"))
+        core.onBoard(Placement.fromFen("Pnb1kbnr/2pppppp/8/1p3q2/8/8/1PPPBPPP/RNBQK2R")!!, 16_000)
+        ticks(16_100, 17_000)
+        page(queen, "w", 17_050)
+        core.onBoard(Placement.fromFen("1nb1kbnr/1Ppppppp/8/1p3q2/8/8/1PPPBPPP/RNBQK2R")!!, 18_000)
+        ticks(18_100, 20_700)
+        assertEquals("Jugada no permitida", status!!.headline?.es)
+        assertEquals(emptyList(), targets)
+        ticks(20_800, 21_000)
+        val back = Placement.fromFen("Pnb1kbnr/2pppppp/8/1p3q2/8/8/1PPPBPPP/RNBQK2R")!!
+        assertEquals(listOf(back), targets)
+        core.onMotorsSent(21_050)
+        core.onBoard(back, 23_000)
+        core.onBoard(Placement.fromFen("1nb1kbnr/2pppppp/8/Pp3q2/8/8/1PPPBPPP/RNBQK2R")!!, 24_000)
+        ticks(24_100, 25_000)
+        assertEquals(listOf("f4f5", "a8a5"), sent)
+        page(queen.play(queen.move("a8a5")), "b", 25_050)
+        core.tick(25_100)
+        assertEquals("Te toca. El peón de a5 es una torre.", status!!.text.es)
+        assertEquals(1, targets.size)
+    }
+
+    @Test fun opponentPromotesToAPieceThatTheSetDoesNotHave() = Rig().run {
+        core.onLink(true, 0)
+        val fen = "4k3/8/8/8/8/8/p6K/3rr3 b - - 0 1"
+        val before = Position.fromFen(fen)!!
+        core.onPage(Page(mode, fen, userIsWhite = true), 0)
+        core.onBoard(before.placement, 100)
+        val rook = before.play(before.move("a2a1r"))
+        page(rook, "w", 4_000)
+        ticks(4_100, 5_000)
+        val pawn = Placement.fromFen("4k3/8/8/8/8/8/7K/p2rr3")!!
+        assertEquals(listOf(pawn), targets, "the motors move the pawn and look for no rook")
+        core.onMotorsSent(5_000)
+        core.onBoard(pawn, 7_000)
+        assertEquals("Te toca. El peón de a1 es una torre.", status!!.text.es)
+
+        // The page loads again and first shows the start position.
+        core.onPageGone(8_000)
+        page(Position.fromFen(START)!!, "w", 8_500)
+        page(rook, "w", 9_000)
+        ticks(9_100, 15_000)
+        assertEquals(1, targets.size)
+        assertEquals("Te toca. El peón de a1 es una torre.", status!!.text.es)
+
+    }
+
+    /** Seen on the real board: a rook was captured, and the pawn still stood for another one. */
+    @Test fun capturedPieceTakesThePlaceOfThePawn() {
+        val page = Position.fromFen("4k3/8/8/8/8/2K5/2N5/r2rr3 w - - 0 1")!!
+        val board = Placement.fromFen("4k3/8/8/8/8/2K5/2N5/p2rr3")!!
+        fun rig(played: String, after: String, fitted: String) = Rig().run {
+            core.onLink(true, 0)
+            page(page, "w", 0)
+            core.onBoard(board, 100)
+            // The first report of the page came before the board, so the motors would exchange two rooks. A new page finds the pawn.
+            core.onPageGone(200)
+            page(page, "w", 300)
+            ticks(400, 4_000)
+            assertEquals("Te toca. El peón de a1 es una torre.", status!!.text.es)
+            core.onBoard(Placement.fromFen(after)!!, 5_000)
+            ticks(5_100, 6_000)
+            assertEquals(listOf(played), sent, "the hand leaves the pawn where it is")
+            page(page.play(page.move(played)), "b", 6_050)
+            ticks(6_100, 7_000)
+            assertEquals(listOfNotNull(Placement.fromFen(fitted).takeIf { fitted != after }), targets)
+        }
+        rig("c2e1", "4k3/8/8/8/8/2K5/8/p2rN3", "4k3/8/8/8/8/2K5/8/r2rN3")
+        rig("c2a1", "4k3/8/8/8/8/2K5/8/N2rr3", "4k3/8/8/8/8/2K5/8/N2rr3")
+    }
+
+    /** After a new start the app knows nothing. A pawn that already stands there tells it. */
+    @Test fun aNewStartFindsThePawnOnTheBoard() {
+        val position = Position.fromFen("4k3/8/8/8/8/8/7K/r2rr3 w - - 0 1")!!
+        for (square in listOf(56, 59, 60)) for (turned in listOf(false, true)) {
+            val board = Placement(position.placement.cells.replaceRange(square, square + 1, "p"))
+            assertEquals(board, Shown.of(position, if (turned) board.rotated() else board).placement)
+        }
+        assertEquals(1, Shown.of(position, null).standIns.size)
+        // Seen on the real board: back over a capture in the analysis, a real knight left its square for a pawn.
+        for (missing in listOf(56, 59, 60)) {
+            val board = Placement(position.placement.cells.replaceRange(missing, missing + 1, "."))
+            assertEquals(setOf(missing), Shown.of(position, board).standIns, "the real pieces stay where they are")
+        }
+        val enough = Position.fromFen("4k3/8/8/8/8/8/7K/3rr3 w - - 0 1")!!
+        assertEquals(enough.placement, Shown.of(enough, Placement.fromFen("4k3/8/8/8/8/8/7K/3pr3")).placement, "the set has both rooks")
+    }
+
+    @Test fun textsForTheNewPiece() {
+        assertEquals("Cambia el peón de b1 por una dama, una torre, un alfil o un caballo. Si no tienes la pieza, haz esta jugada en la pantalla.", choosePiece("b1", "qrbn").es)
+        assertEquals("Replace the pawn on b1 with a queen. For another piece, play this move on the screen: the pawn stays and counts as that piece.", choosePiece("b1", "q").en)
+        assertEquals("Haz esta jugada en la pantalla y elige allí la pieza. El peón se queda en b1 y cuenta como esa pieza.", choosePiece("b1", "").es)
+    }
+
     @Test fun unfinishedCastling() {
         for ((fen, text) in listOf("4k3/8/8/8/8/8/8/4K2R w K - 0 1" to "e1g1")) {
             val sent = mutableListOf<String>()
@@ -985,6 +1092,7 @@ class BridgeTest {
         var puzzles = 0
         var early = 0
         var promotions = ""
+        var standIns = 0
         for (seed in 1..(System.getenv("GAMES")?.toInt() ?: 40)) Table(
             seed, seed % 2 == 0, streams = seed % 3 != 0, mode = when (seed % 5) { 0, 1 -> Mode.PEOPLE; 2 -> Mode.PUZZLE; else -> Mode.BOT }, reversed = seed % 7 < 3,
         ).run {
@@ -994,11 +1102,12 @@ class BridgeTest {
             val intended = mutableListOf<Move>()
             for (turn in 1..40) {
                 val ok = run(400_000) {
-                    if (status.phase == Phase.STUCK) board.hand(view(page.placement))
+                    if (status.phase == Phase.STUCK) board.hand(view(bridge.screen.sight.want!!))
                     status.phase == Phase.OVER && page.mode != Mode.PUZZLE || page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == intended.size
                 }
                 assertTrue(ok, "seed $seed turn $turn: $status\n${journal.takeLast(30).joinToString("\n")}")
-                assertEquals(view(page.placement), board.pieces, "seed $seed turn $turn")
+                assertTrue(shows(page.placement, view(board.pieces)), "seed $seed turn $turn: ${view(board.pieces).toFen()}\n${journal.takeLast(30).joinToString("\n")}")
+                if (page.placement != view(board.pieces)) standIns++
                 if (status.phase == Phase.OVER) break
                 board.startDelay = random.nextLong(0, 700)
                 board.extraTime = if (random.nextInt(4) == 0) random.nextLong(0, 14_000) else 0
@@ -1033,11 +1142,11 @@ class BridgeTest {
                 intended += move
                 moves++
                 if (random.nextInt(3) == 0) board.handAtTheEnd = { pieces ->
-                    val next = page.position.legalMoves().filter { it.promotion == null || it.promotion == 'q' }.randomOrNull(random)
+                    val next = quickMoves(view(pieces)).randomOrNull(random)
                     // A piece that the motors have just placed does not count, see userWasFaster.
                     // Nor does a move while the motors still work for an older position.
-                    if (next == null || !page.usersTurn || pieces != view(page.placement) || board.target != pieces || (if (reversed) 63 - next.from else next.from) in board.placed) pieces
-                    else view(page.position.play(next).placement).also { intended += next; moves++ }
+                    if (next == null || !page.usersTurn || !shows(page.placement, view(pieces)) || board.target != pieces || (if (reversed) 63 - next.from else next.from) in board.placed) pieces
+                    else view(played(view(pieces), page.position, next)).also { intended += next; moves++ }
                 }
                 // The user is faster than the motors, which then stop.
                 if (random.nextInt(3) == 0) {
@@ -1046,15 +1155,16 @@ class BridgeTest {
                     val from = page.position
                     fun duringMotion() {
                         if (page.usersTurn && page.calls > calls && board.targets == targets + 1 && page.position != from) {
-                            val next = page.position.legalMoves().filter { it.promotion == null || it.promotion == 'q' }.randomOrNull(random) ?: return
-                            val moved = page.placement.diff(page.position.play(next).placement)
+                            val goal = board.target?.let(::view) ?: return
+                            val next = quickMoves(goal).randomOrNull(random) ?: return
+                            val after = played(goal, page.position, next)
+                            val moved = goal.diff(after)
                             if (moved.any { (if (reversed) 63 - it else it) in board.placed } || board.placed.size > 4) return
                             // The motors still complete the last move of the user: then the app takes this one back.
-                            if (board.target != view(page.placement)) return
+                            if (!shows(page.placement, goal)) return
                             val interrupted = board.handDuringMotion(
                                 change = { pieces ->
                                     val cells = view(pieces).cells.toCharArray()
-                                    val after = page.position.play(next).placement
                                     moved.forEach { cells[it] = after[it] }
                                     view(Placement(String(cells)))
                                 },
@@ -1075,7 +1185,7 @@ class BridgeTest {
             puzzles += page.puzzles
             promotions += intended.mapNotNull { it.promotion }.joinToString("")
         }
-        println("whole games: $moves moves, $faults faults, $puzzles puzzles, $early moves during a motion, promotions ${promotions.groupingBy { it }.eachCount()}")
+        println("whole games: $moves moves, $faults faults, $puzzles puzzles, $early moves during a motion, promotions ${promotions.groupingBy { it }.eachCount()}, $standIns turns with a pawn for another piece")
         assertTrue(early > 50, "the user must be faster than the motors, got $early")
         assertTrue(puzzles > 20, "the next puzzle must come, got $puzzles")
         assertFalse(moves < 500, "the test must play enough moves, got $moves")

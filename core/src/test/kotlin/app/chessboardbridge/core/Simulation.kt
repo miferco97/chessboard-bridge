@@ -25,6 +25,9 @@ class World {
     }
 }
 
+/** The pieces in the order of the board's list. Only the queens have a spare. */
+const val SET = "PPPPPPPPRRNNBBQQKpppppppprrnnbbqqk"
+
 /** A Chessnut Move as documented: it speaks bytes, is silent while moving, and can misbehave. */
 class SimBoard(private val world: World, private val streams: Boolean, reversed: Boolean = false) : Radio {
     lateinit var driver: BoardDriver
@@ -51,6 +54,13 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     var opens = 0
         private set
     val lights = mutableListOf<String>()
+
+    /** The real set: nobody can put a third rook on the board. */
+    private fun real(next: Placement) = next.also {
+        for (piece in "PRNBQKprnbqk") if (it.cells.count { cell -> cell == piece } > SET.count { own -> own == piece }) {
+            problem = "the set has no further ${pieceName(piece)} for ${it.toFen()}"
+        }
+    }
 
     private var connection = 0
     private var open = false
@@ -105,6 +115,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
 
     private fun move(target: Placement) {
         targets++
+        real(target)
         val mine = ++motion
         if (ignoreTargets > 0) { ignoreTargets--; return }
         if (refuses()) return
@@ -121,7 +132,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
             moving = false
             busy = false
             pieces = if (stuck) Placement(pieces.cells.replaceRange(squares[0], squares[0] + 1, EMPTY.toString())) else target
-            handAtTheEnd?.let { pieces = it(pieces) }
+            handAtTheEnd?.let { pieces = real(it(pieces)) }
             handAtTheEnd = null
             report()
         }
@@ -130,7 +141,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     private fun places(): List<Pair<Int, Int>> {
         val squares = pieces.cells.indices.filter { pieces[it] != EMPTY }.toMutableList()
         val free = ArrayDeque(listOf(254, 1).flatMap { x -> (0..10).map { x to 12 + 22 * it } })
-        return "PPPPPPPPRRNNBBQQKpppppppprrnnbbqqk".mapIndexed { index, piece ->
+        return SET.mapIndexed { index, piece ->
             val square = squares.firstOrNull { pieces[it] == piece }
             if (square != null) squares.remove(square)
             if (square != null) (217 - 25.4 * (square % 8)).toInt() to (239 - 31.9 * (square / 8)).toInt()
@@ -147,7 +158,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     }
 
     /** A person changes the pieces. */
-    fun hand(next: Placement) { pieces = next; report() }
+    fun hand(next: Placement) { pieces = real(next); report() }
 
     /**
      * A person changes the pieces while the motors work. Then the motors stop at once.
@@ -160,8 +171,10 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
         moving = false
         busy = false
         val cells = pieces.cells.toCharArray()
-        for (square in pieces.diff(target)) if (done(square)) cells[square] = target[square] else if (empty(square)) cells[square] = EMPTY
-        pieces = change(Placement(String(cells)))
+        val (ready, open) = pieces.diff(target).partition(done)
+        for (square in ready) cells[square] = target[square]
+        for (square in open) if (empty(square) || cells.count { it == cells[square] } > SET.count { it == cells[square] }) cells[square] = EMPTY
+        pieces = real(change(Placement(String(cells))))
         report()
         return true
     }
@@ -307,9 +320,31 @@ class Table(
 
     fun move(text: String) = page.position.legalMoves().first { it.toString() == text }
 
+    /** The board shows [position]. A pawn may stand there for a queen, rook, bishop or knight, but only when all of these stand on squares. */
+    fun shows(position: Placement, pieces: Placement) = position.cells.zip(pieces.cells).all { (page, piece) ->
+        page == piece || page.lowercaseChar() in "qrbn" && piece == (if (page.isUpperCase()) 'P' else 'p') &&
+            pieces.cells.count { it == page } == SET.count { it == page }
+    }
+
+    /** [here] after the hand has played [move]. After a promotion the pawn stays when the set has no further piece of that kind. */
+    fun played(here: Placement, before: Position, move: Move): Placement {
+        val after = before.play(move).placement
+        val cells = here.cells.toCharArray()
+        for (square in before.placement.diff(after)) cells[square] = after[square]
+        val new = after[move.to]
+        val lacking = move.promotion != null && cells.count { it == new } > SET.count { it == new }
+        if (move.promotion == null || lacking) cells[move.to] = here[move.from]
+        return Placement(String(cells))
+    }
+
+    /** Moves that a hand makes at once. For a promotion there must be a queen beside the squares. */
+    fun quickMoves(here: Placement) = page.position.legalMoves().filter {
+        it.promotion == null || it.promotion == 'q' && played(here, page.position, it)[it.to].lowercaseChar() == 'q'
+    }
+
     /** The steps of a hand that captures a piece against the rules, or null. */
     fun illegalCapture(): Array<Placement>? {
-        val here = page.placement
+        val here = view(board.pieces)
         fun mine(square: Int) = here[square] != EMPTY && here[square].isUpperCase() == page.position.whiteToMove
         val from = here.cells.indices.filter { mine(it) }.random(random)
         val to = here.cells.indices.filter { here[it] != EMPTY && !mine(it) && here[it].lowercaseChar() != 'k' }.randomOrNull(random) ?: return null
@@ -321,8 +356,16 @@ class Table(
     /** Lifts the piece, removes a captured piece, and puts the piece down. */
     fun userPlays(move: Move, complete: Boolean = true) {
         val before = page.position
-        val lifted = without(before.placement, move.from)
-        var after = before.play(move).placement
+        val here = view(board.pieces)
+        val lifted = without(here, move.from)
+        var after = played(here, before, move)
+        if (move.promotion != null && after[move.to] == here[move.from]) {
+            // The set has no such piece. The pawn stays, and the user chooses on the screen.
+            byHand(lifted, without(lifted, move.to), after)
+            run(random.nextLong(0, 6_000))
+            page.userMoves += move
+            return page.touch(move)
+        }
         if (!complete) after = when {
             before.isCastling(move) -> {
                 val (rookFrom, rookTo) = before.castlingRook(move)
@@ -330,15 +373,15 @@ class Table(
             }
             move.promotion != null && random.nextBoolean() -> {
                 // The pawn first, and then the new piece in its place.
-                val pawn = Placement(after.cells.replaceRange(move.to, move.to + 1, before.placement[move.from].toString()))
+                val pawn = Placement(after.cells.replaceRange(move.to, move.to + 1, here[move.from].toString()))
                 byHand(lifted, without(lifted, move.to), pawn)
                 run(random.nextLong(0, 2_500))
                 return byHand(without(pawn, move.to), after)
             }
             move.promotion != null -> {
                 // The new piece first. The pawn stays.
-                val both = Placement(after.cells.replaceRange(move.from, move.from + 1, before.placement[move.from].toString()))
-                return byHand(without(before.placement, move.to), both)
+                val both = Placement(after.cells.replaceRange(move.from, move.from + 1, here[move.from].toString()))
+                return byHand(without(here, move.to), both)
             }
             else -> after
         }
