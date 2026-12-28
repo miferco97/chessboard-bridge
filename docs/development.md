@@ -41,6 +41,7 @@ The virtual phone cannot reach the real board. With `./dev demo` the debug versi
 | `core/.../BoardDriver.kt` | Connects, reconnects, queues the commands |
 | `core/.../MoveProtocol.kt` | Bytes of the board |
 | `core/.../Places.kt` | Finds pieces that stop the motors |
+| `core/.../Notice.kt` | When the red window opens, and when a sound is due |
 | `core/.../Chess.kt` | Legal moves |
 | `core/.../Text.kt` | Texts of the core in both languages. The other texts are in `res/values` and `res/values-es` |
 | `app/src/main/assets/adapter.js` | The only file that knows the chess.com page |
@@ -48,6 +49,7 @@ The virtual phone cannot reach the real board. With `./dev demo` the debug versi
 | `app/.../AndroidRadio.kt` | Android Bluetooth |
 | `app/.../MainActivity.kt` | The screen: the line and chess.com |
 | `app/.../BoardPage.kt`, `BoardView.kt` | "Board and settings" and its drawing |
+| `app/.../Sounds.kt`, `res/raw` | The two sounds, made for this app |
 
 `core` does not use Android. Its tests play whole games against a simulated board that fails at random.
 
@@ -57,7 +59,9 @@ The app then shows the problem "chess.com has changed". In the log, `missing=[..
 
 ## When a piece does not move
 
-The app tries up to three times, then lights the squares. When a piece in a bad place is the reason, it names that piece after the first try. In the log, `nothing moved` means that the board refused the command, and `stopped part way` means a blocked piece.
+The app tries up to three times, then lights the squares. In the log, `nothing moved` means that the board refused the command, and `stopped part way` means a blocked piece.
+
+For a legal move, firmware 1.0.39 moves only the pieces of this move. It refuses when any two pieces stand less than about 0.66 square apart (0.60 in a strip), and it refuses again when the command is repeated. For any other change it plans all pieces and also spreads those in the strips. So after the first refusal the app sends the piece of the opponent over a square that it cannot reach, and then to its own (`detour:` in the log). The user can switch this off (`free a stuck board: false` in the log). This does not help when a piece stands over the edge or is missing. The app then names that piece.
 
 ## Pictures
 

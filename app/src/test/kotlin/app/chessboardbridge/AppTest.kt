@@ -1,6 +1,8 @@
 package app.chessboardbridge
 
 import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
@@ -10,6 +12,7 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.Uri
@@ -30,6 +33,7 @@ import app.chessboardbridge.core.Page
 import app.chessboardbridge.core.Phase
 import app.chessboardbridge.core.Placement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,9 +45,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowPopupMenu
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.time.Duration
 import java.util.UUID
 
@@ -150,11 +157,30 @@ class AppTest {
         page().run { view.findViewById<Switch>(R.id.puzzle).isChecked = true; save() }
         assertTrue(app.bridge.nextPuzzle && page().view.findViewById<Switch>(R.id.puzzle).isChecked)
         assertTrue(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("nextPuzzle", false))
+        assertTrue("on until the user switches it off", app.bridge.unblock && page().view.findViewById<Switch>(R.id.unblock).isChecked)
+        page().run { view.findViewById<Switch>(R.id.unblock).isChecked = false; save() }
+        assertFalse(app.bridge.unblock || page().view.findViewById<Switch>(R.id.unblock).isChecked)
+        assertFalse(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("unblock", true))
+        assertTrue("on until the user switches them off", app.bridge.alertLights && page().view.findViewById<Switch>(R.id.lights).isChecked)
+        page().run { view.findViewById<Switch>(R.id.lights).isChecked = false; save() }
+        assertFalse(app.bridge.alertLights || page().view.findViewById<Switch>(R.id.lights).isChecked)
+        assertFalse(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("alertLights", true))
+        assertTrue("on until the user switches them off", app.bridge.placeHints && app.alertSounds)
+        page().run {
+            assertTrue(view.findViewById<Switch>(R.id.hints).isChecked && view.findViewById<Switch>(R.id.sounds).isChecked)
+            view.findViewById<Switch>(R.id.hints).isChecked = false
+            view.findViewById<Switch>(R.id.sounds).isChecked = false
+            save()
+        }
+        assertFalse(app.bridge.placeHints || app.alertSounds)
+        assertFalse(app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("placeHints", true))
+        page().run { assertFalse(view.findViewById<Switch>(R.id.hints).isChecked || view.findViewById<Switch>(R.id.sounds).isChecked) }
         page().view.findViewById<Button>(R.id.defaults).performClick()
         assertEquals(800L to 2_000L, app.bridge.timing.run { moveDelay to moveRestore })
         assertEquals(false, app.bridge.matchScreen)
         assertEquals(true, app.bridge.playPeople)
         assertEquals(false, app.bridge.nextPuzzle)
+        assertTrue(app.bridge.unblock && app.bridge.alertLights && app.bridge.placeHints && app.alertSounds)
     }
 
     /** The app shows no address, so a copy of the chess.com login on another site would look real. */
@@ -372,6 +398,38 @@ class AppTest {
         Thread.sleep(300)
         Thread.setDefaultUncaughtExceptionHandler(before)
         assertEquals(emptyList<Throwable>(), errors)
+    }
+
+    @Test fun reportIsSavedWhereTheUserWants() {
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        app.log.add("test", "a line of yesterday")
+        fun save(place: Uri, result: Int): String? {
+            ShadowDialog.reset()
+            activity.findViewById<View>(R.id.menu).performClick()
+            val menu = ShadowPopupMenu.getLatestPopupMenu().menu
+            val entry = (0 until menu.size()).map(menu::getItem).single { it.title == activity.getString(R.string.report) }
+            menu.performIdentifierAction(entry.itemId, 0)
+            (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            pass(100)
+            ShadowDialog.reset()
+            val asked = shadowOf(activity).nextStartedActivityForResult.intent
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, asked.action)
+            assertTrue(asked.getStringExtra(Intent.EXTRA_TITLE)!!.matches(Regex("chessboard-bridge-[0-9-]{15}.txt")))
+            shadowOf(activity).receiveResult(asked, result, Intent().setData(place))
+            Thread.sleep(300)
+            pass(100)
+            return (ShadowDialog.getLatestDialog() as AlertDialog?)?.findViewById<TextView>(android.R.id.message)?.text?.toString()
+        }
+        val place = Uri.parse("content://downloads/report")
+        val written = ByteArrayOutputStream()
+        shadowOf(app.contentResolver).registerOutputStream(place, written)
+        assertEquals("the user went back", null, save(place, Activity.RESULT_CANCELED))
+        assertEquals("", written.toString())
+        assertEquals("The report is saved.", save(place, Activity.RESULT_OK))
+        assertTrue(written.toString().startsWith("Chessboard Bridge ") && "a line of yesterday" in written.toString())
+        val full = Uri.parse("content://downloads/full")
+        shadowOf(app.contentResolver).registerOutputStreamSupplier(full) { throw IOException("full") }
+        assertEquals(activity.getString(R.string.no_report), save(full, Activity.RESULT_OK))
     }
 
     @Test fun problemIsShownInLargeLettersAndClosesWithATouch() {

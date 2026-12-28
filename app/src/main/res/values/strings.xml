@@ -42,13 +42,24 @@
     <string name="next_puzzle_hint">When you solve a puzzle, the next one comes after 2 seconds. If you fail or look at the solution, the puzzle stays.</string>
     <string name="match_screen">Keep my pieces on my side</string>
     <string name="match_screen_hint">When you play Black, the board moves all pieces so that yours stand in front of you. If they end up on the wrong side, press \"Turn the board\".</string>
+    <string name="unblock">Try to free a stuck board automatically</string>
+    <string name="unblock_hint">If pieces stand too close together and the board cannot make the move, the piece first goes over another square while the others move apart. Your game on chess.com does not change. If this is off, the app tells you what to do.</string>
+    <string name="alert_lights">Red lights on the board for problems</string>
+    <string name="alert_lights_hint">The whole board turns red while it moves pieces to free itself. When you must move a piece, the squares beside it blink. If this is off, you see problems only on the screen. The green lights of the last move always stay.</string>
+    <string name="place_hints">Hints about badly placed pieces</string>
+    <string name="place_hints_hint">A window tells you when a captured piece stands on the edge, or when a piece is missing. It closes by itself. If the board gets stuck, you always see the reason.</string>
+    <string name="alert_sounds">Sounds for hints and problems</string>
+    <string name="alert_sounds_hint">A soft sound for a hint, and another one for a problem. The sounds of chess.com stay as they are.</string>
     <string name="language">Language</string>
     <string name="language_hint">The chess.com page reloads in the same language.</string>
     <string name="automatic">Automatic</string>
     <string name="english" translatable="false">English</string>
     <string name="spanish" translatable="false">Español</string>
     <string name="reload">Reload the page</string>
-    <string name="share">Send a problem report</string>
+    <string name="report">Problem report</string>
+    <string name="report_hint">The report holds the technical details of the last games. Save it on this device, or send it with another app.</string>
+    <string name="save">Save</string>
+    <string name="send">Send</string>
     <string name="channel">Keeps the board connected</string>
     <string name="app_version">Version %s</string>
     <string name="own_risk">You use this app at your own risk. chess.com has not approved it and could restrict your account.</string>
@@ -62,6 +73,7 @@
     <string name="allow_bluetooth">Without the \"Nearby devices\" permission the app cannot find the board. You can allow it in the Android settings.</string>
     <string name="allow_location">Without the \"Location\" permission Android does not let the app find the board. The app does not use your location. You can allow it in the Android settings.</string>
     <string name="open">Open</string>
+    <string name="report_saved">The report is saved.</string>
     <string name="no_report">The report could not be saved. The storage may be full.</string>
     <string name="connect_board">Connect the board</string>
     <string name="show_log">Show technical details</string>

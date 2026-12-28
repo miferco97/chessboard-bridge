@@ -148,7 +148,7 @@ class BoardView(context: Context, attributes: AttributeSet?) : View(context, att
     private fun ring(canvas: Canvas, piece: DrawnPiece, chosen: Boolean) {
         val x = x(piece.spot)
         val y = y(piece.spot)
-        val problem = piece.index != null && piece.index == screen.sight.problem?.piece
+        val problem = piece.index != null && piece.index in screen.sight.problem?.pieces.orEmpty()
         if (problem || chosen) {
             stroke.color = if (problem) bad else CHOSEN
             stroke.strokeWidth = unit * 0.09f
@@ -167,7 +167,7 @@ class BoardView(context: Context, attributes: AttributeSet?) : View(context, att
         val sight = screen.sight
         val problem = sight.problem ?: return
         val to = (problem.to ?: return).let { if (sight.turned) it.rotated() else it }
-        val from = (screen.pieces.getOrNull(problem.piece)?.spot ?: return).let { if (sight.turned) it.rotated() else it }
+        val from = (screen.pieces.getOrNull(problem.pieces.single())?.spot ?: return).let { if (sight.turned) it.rotated() else it }
         stroke.color = CHOSEN
         stroke.strokeWidth = unit * 0.06f
         stroke.pathEffect = DashPathEffect(floatArrayOf(unit * 0.12f, unit * 0.14f), 0f)

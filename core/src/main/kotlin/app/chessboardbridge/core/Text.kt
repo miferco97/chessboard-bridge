@@ -75,24 +75,39 @@ internal object PlaceTexts {
         )
     }
 
-    fun onTheEdge(piece: Char, beside: String, free: String?) = move(
-        piece, beside, free, Text("stands on the edge", "está en el borde"), Text("Move it away from the edge.", "Apárta@ del borde."),
-    )
+    /** Short, for the line at the top. */
+    fun away(piece: Char) = noun(piece).run {
+        Text("A $en is missing. Put it beside the squares.", "Falta ${if (feminine) "una" else "un"} $es. Pon${if (feminine) "la" else "lo"} junto a las casillas.")
+    }
 
-    fun tooClose(piece: Char, beside: String, free: String?, other: Char) = move(
-        piece, beside, free,
-        noun(other).run { Text("is too close to the $en", "está demasiado cerca ${if (feminine) "de la" else "del"} $es") },
-        Text("Move it a little further away.", "Sepára@ un poco más."),
-    )
+    /** Short, for the line at the top. */
+    fun offTheEdge(piece: Char, beside: String) = noun(piece).run {
+        Text("Move the $en beside $beside away from the edge.", "Aparta del borde ${if (feminine) "la" else "el"} $es junto a $beside.")
+    }
 
-    /** A free place beside the same square is no help as a name, so then the text only says [away]. "@" stands for the Spanish pronoun. */
-    private fun move(piece: Char, beside: String, free: String?, reason: Text, away: Text) = noun(piece).run {
+    /** A [free] place beside the same square is no help as a name. */
+    fun onTheEdge(piece: Char, beside: String, free: String?) = noun(piece).run {
         val named = free != null && free != beside
+        val it = if (feminine) "la" else "lo"
         Text(
-            "${en.replaceFirstChar(Char::uppercase)} beside $beside ${reason.en}. " +
-                (if (named) "Move it to the free place beside $free." else away.en),
-            "${if (feminine) "La" else "El"} $es junto a $beside ${reason.es}. " +
-                (if (named) (if (feminine) "Muévela" else "Muévelo") + " al sitio libre junto a $free." else away.es.replace("@", if (feminine) "la" else "lo")),
+            "The $en beside $beside stands on the edge. " + if (named) "Move it to the free place beside $free." else "Move it away from the edge.",
+            "${if (feminine) "La" else "El"} $es junto a $beside está en el borde. " + if (named) "Muéve$it al sitio libre junto a $free." else "Apárta$it del borde.",
+        )
+    }
+
+    fun tooClose(piece: Char, beside: String, free: String?) = noun(piece).run {
+        val named = free != null && free != beside
+        val it = if (feminine) "la" else "lo"
+        Text(
+            "The $en beside $beside is too close to another piece. " + if (named) "Move it to the free place beside $free." else "Move it away a little.",
+            "${if (feminine) "La" else "El"} $es junto a $beside está demasiado cerca de otra pieza. " + if (named) "Muéve$it al sitio libre junto a $free." else "Sepára$it un poco.",
+        )
+    }
+
+    fun offCentre(piece: Char, square: String) = noun(piece).run {
+        Text(
+            "The $en on $square is too close to another piece. Put it in the middle of its square.",
+            "${if (feminine) "La" else "El"} $es de $square está demasiado cerca de otra pieza. Pon${if (feminine) "la" else "lo"} en el centro de su casilla.",
         )
     }
 }

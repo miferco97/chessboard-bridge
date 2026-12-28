@@ -2,7 +2,7 @@
 <h1 align="center">Chessboard Bridge</h1>
 <p align="center">
   Move a real piece on your Chessnut Move, and the app plays the same move on the chess.com page.<br>
-  <sub>Unofficial Android app, only for the Chessnut Move board. Version 0.1.4, English and Spanish.</sub>
+  <sub>Unofficial Android app, only for the Chessnut Move board. Version 0.1.5, English and Spanish.</sub>
 </p>
 
 > [!IMPORTANT]
@@ -54,7 +54,7 @@ The details, the protections for games against people, and the state of the Conn
 - The app's own code sends nothing over the internet. Only the chess.com page does, as in a browser.
 - You log in on the chess.com page. The app does not read your user name or your password.
 - The settings, the login of the page and a technical log stay on your device.
-- The log leaves the device only when you share a problem report yourself.
+- The log leaves the device only when you send a problem report yourself, or save it in a cloud folder.
 
 More in [docs/privacy.md](docs/privacy.md).
 

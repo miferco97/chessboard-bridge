@@ -4,6 +4,7 @@ import android.util.Log
 import app.chessboardbridge.core.Journal
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -59,10 +60,9 @@ class DiagnosisLog(private val folder: File) : Journal {
     fun recentLines(): String = synchronized(recent) { recent.joinToString("\n") }
 
     /** Writes the header and both files into [target], then calls [done] on the writer thread, with false after an error. */
-    fun export(header: String, target: File, done: (Boolean) -> Unit) = writer.execute {
+    fun export(header: String, target: () -> OutputStream, done: (Boolean) -> Unit) = writer.execute {
         val written = try {
-            target.parentFile?.mkdirs()
-            target.outputStream().use { out ->
+            target().use { out ->
                 out.write("$header\n\n".toByteArray())
                 listOf(older, current).filter { it.exists() }.forEach { file -> file.inputStream().use { it.copyTo(out) } }
             }

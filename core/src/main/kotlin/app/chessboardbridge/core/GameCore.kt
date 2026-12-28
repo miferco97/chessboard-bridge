@@ -1,5 +1,7 @@
 package app.chessboardbridge.core
 
+import kotlin.math.abs
+
 enum class Mode(val maySend: Boolean) {
     BOT(true),
     PUZZLE(true),
@@ -11,6 +13,10 @@ enum class Mode(val maySend: Boolean) {
 }
 
 private const val START_PIECES = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"
+/** Hands off: the board moves pieces that nobody expects. */
+private val ALARM = redOn((0..63).toList())
+
+private fun redOn(squares: List<Int>) = squares.associateWith { Light.RED }
 
 /** What the chess.com page shows. [userIsWhite] is null when the page does not say it. */
 data class Page(
@@ -24,11 +30,12 @@ data class Page(
     val solved: Boolean = false,
 )
 
-enum class Phase { OFFLINE, NO_PAGE, NO_GAME, PAGE_CHANGED, ASKING, NO_POSITION, PAUSED, MOVING, STUCK, SENDING, REFUSED, IN_SYNC, BAD_PLACE, USER_MOVING, WRONG, OVER }
+enum class Phase { OFFLINE, NO_PAGE, NO_GAME, PAGE_CHANGED, ASKING, NO_POSITION, PAUSED, MOVING, STUCK, SENDING, REFUSED, IN_SYNC, USER_MOVING, WRONG, OVER }
 
 /**
  * [headline] names a problem in a few words, and [text] then says what to do. Without a problem it is null.
  * [boardRepairs]: the board solves the problem itself, so the user only needs to know.
+ * [hint]: the part of [text] about a piece that can stop the motors later.
  */
 data class Status(
     val phase: Phase,
@@ -36,6 +43,7 @@ data class Status(
     val yourTurn: Boolean = false,
     val headline: Text? = null,
     val boardRepairs: Boolean = false,
+    val hint: Text? = null,
 ) {
     val full get() = headline?.let { Text("$it. $text", "${it.es}. ${text.es}") } ?: text
 }
@@ -73,10 +81,12 @@ data class Timing(
     val placesAgain: Long = 1_000,
     /** The board answers in 0.3 s. */
     val placesAnswer: Long = 1_000,
-    /** A player can think with a piece in the hand. After this time the app says that a piece is missing. */
+    /** A player can think with a piece in the hand, also with a captured one. After this time the app says that a piece is missing. */
     val pieceMissing: Long = 10_000,
     /** Time to read that a captured piece belongs off the squares, before the motors do it. */
     val putAside: Long = 4_000,
+    /** Lights that blink are on for this time, and then as long off. */
+    val blink: Long = 600,
 ) {
     val takeBack get() = moveDelay + moveRestore
 }
@@ -93,6 +103,7 @@ data class Timing(
  *   The board sends no position while it moves, so the first answers show that it has finished.
  * - The motors do not start while a person moves the pieces, and stop when a person moves one.
  *   A clear move of the user is sent then, and the motors finish the reply of the opponent after it.
+ * - The board refuses a legal move while other pieces stand too close together. Then one piece takes a [detour].
  * - The set has no third rook. A promoted pawn then stays and stands for the piece, see [Shown].
  * - The board may stand either way round. The view follows the pieces, unless the user wants [matchScreen].
  */
@@ -104,7 +115,8 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         /** The answer comes to [onPieces]. */
         fun askPieces()
         fun stopBoard()
-        fun lights(squares: Map<Int, Light>)
+        /** All other squares are dark. [repeats]: the same lights again and again, because they blink. */
+        fun lights(squares: Map<Int, Light>, repeats: Boolean)
         fun play(move: Move, attempt: Int)
         fun nextPuzzle()
         fun status(status: Status)
@@ -120,9 +132,14 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     /** [choose]: the pawn stands on the last rank, and the user has not put the new piece there yet. */
     private class Candidate(val move: Move, val settle: Long, val choose: Boolean = false)
-    /** [start] and [target] are positions as they stand on the board, because the page can turn during a motion. */
-    private class Motion(val start: Placement, val target: Placement, var sentAt: Long) {
+    /**
+     * [start], [target] and [goal] are positions as they stand on the board, because the page can turn during a motion.
+     * [goal]: the position after all steps. Only a detour has another [target].
+     * [frees]: a detour, or the way back from it.
+     */
+    private class Motion(val start: Placement, val target: Placement, val goal: Placement, val frees: Boolean, var sentAt: Long) {
         val squares = start.diff(target).size
+        val isDetour = target != goal
         /** False while the command still waits for the radio. Then [sentAt] is the time of the request. */
         var sent = false
         var askedAt = 0L
@@ -153,6 +170,12 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     var playPeople = true
     /** Open the next puzzle after a solved one. */
     var nextPuzzle = false
+    /** Say in the line at the top when a piece stands on the edge or has left the board. A blocked board always gives its reason. */
+    var placeHints = true
+    /** When the board refuses a legal move, let a piece take a [detour]. Without it the user gets the reason at once. */
+    var unblock = true
+    /** Red lights on the board: something is wrong, or nobody should touch the pieces. The other colours do not depend on it. */
+    var alertLights = true
     private var solvedAt = 0L
     private var nextAsked = false
     /** The motors turn the pieces around, so that the board always stands as on the screen. */
@@ -178,11 +201,19 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     /** The last motion that did not reach its target, as far as the app has seen. */
     private var ended: Motion? = null
     private var attempts = 0
+    /** The last motion did not start at all. */
+    private var blocked = false
+    /** One detour is enough for each problem. */
+    private var detourTried = false
     private var driveAnyway = false
     private var piecesAskedAt = 0L
     /** Seen in the last answer. It counts only when a later answer repeats it: a hand may carry the piece. */
     private var suspect: PlaceProblem? = null
     private var suspectSince = 0L
+    /** The numbers of the pieces that were on the board, because a spare queen can stay in its box. */
+    private val seen = HashSet<Int>()
+    /** The numbers of the pieces that have left the board, and when. */
+    private val awaySince = HashMap<Int, Long>()
 
     /** The motors refused, and the board was asked for the reason. Until then no new try starts. */
     private var reasonUntil = 0L
@@ -195,6 +226,9 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
     private var shownStatus: Status? = null
     private var shownLights: Map<Int, Light>? = null
     private var lights: Map<Int, Light> = emptyMap()
+    /** These squares blink red, over the [lights]. */
+    private var blinking: List<Int> = emptyList()
+    private var blinksSince = 0L
 
     fun onLink(ready: Boolean, now: Long) {
         if (ready == linkReady) return
@@ -202,8 +236,11 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         forgetBoard(now)
         // After a real failure a person finishes by hand. A new connection must not start the motors again.
         if (!ready) attempts = if (shownStatus?.phase == Phase.STUCK) timing.motionTries else 0
+        seen.clear()
+        awaySince.clear()
         suspect = null
         problem = null
+        light(emptyMap())
         shownLights = null
         checkView = true
         step(now)
@@ -236,19 +273,35 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         val want = want ?: return
         // During a motion the board repeats the old places.
         if (motion != null) return
-        val found = Places(pieces).problem(want, turned, refused = attempts > 0)
-        // A refusal and a bad place together are sure. Else the same answer must come twice.
+        for ((index, piece) in pieces.withIndex()) {
+            if (piece.onBoard) {
+                seen += index
+                awaySince -= index
+            } else if (index in seen) awaySince.putIfAbsent(index, now)
+        }
+        val away = awaySince.filterValues { now - it >= timing.pieceMissing }.keys.minOrNull()
+        val places = Places(pieces)
+        val found = if (attempts == 0) places.warning(turned, away)
+        else places.reason(want, turned, blocked, named = problem?.pieces.orEmpty())
+        // A refusal and a bad place together are sure. Else the same answer must come twice, while no hand carries a piece.
         val sure = found != null && now < reasonUntil
         reasonUntil = 0
-        if (found?.piece != suspect?.piece) suspectSince = now
-        if (sure || found?.piece == suspect?.piece && now - suspectSince >= timing.placesAgain) {
-            if (found?.piece != problem?.piece) output.journal("places: ${found?.text ?: "good again"}")
-            if (found == null && problem != null) attempts = 0
+        val carried = attempts > 0 && awaySince.values.any { now - it < timing.pieceMissing }
+        if (found?.key != suspect?.key || carried) suspectSince = now
+        if (sure || found?.key == suspect?.key && now - suspectSince >= timing.placesAgain) {
+            if (found?.key != problem?.key) {
+                output.journal("places: ${found?.text ?: "good again"}")
+                // The user has moved a piece away. Only the board knows whether that is enough.
+                if (!sure && reason != null) attempts = 0
+            }
             problem = found
         }
         suspect = found
         step(now)
     }
+
+    /** The [problem], if it explains why the motors do not work. */
+    private val reason get() = problem?.takeIf { it.trouble != Trouble.AWAY }
 
     fun onPage(next: Page, now: Long) {
         pageSeenAt = now
@@ -372,7 +425,8 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             output.askPosition()
         }
         decide(now)
-        output.sight(Sight(board, want, turned, fromBlack = page?.flipped ?: false, if (linkReady) lights else emptyMap(), problem))
+        sendLights(now)
+        output.sight(Sight(board, want, turned, fromBlack = page?.flipped ?: false, if (linkReady) lights + redOn(blinking) else emptyMap(), problem))
     }
 
     private fun decide(now: Long) {
@@ -453,9 +507,18 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     private fun motionRunning(board: Placement, want: Placement, now: Long): Boolean {
         val motion = motion ?: return false
-        if (raw == motion.target) {
+        // Such a command must first leave the radio. And with nothing to change, only a later report shows that the motors rest.
+        // Else they would still work while the user already moves.
+        if (raw == motion.target && motion.sent && (motion.squares > 0 || motion.stillFrom > 0)) {
             output.journal("target reached in ${now - motion.sentAt} ms, try $attempts")
             this.motion = null
+            if (motion.isDetour) {
+                // The board has made space, so the old reason is gone. The user can already have a piece in the hand.
+                ended = motion
+                blocked = false
+                suspect = null
+                problem = null
+            }
             return false
         }
         if (now - motion.askedAt >= timing.motionAsk) {
@@ -465,10 +528,11 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         val finished = motion.stillFrom > 0 && motion.stillTo - motion.stillFrom >= timing.motionConfirm
         val limit = timing.motionLimit + timing.motionLimitPerSquare * motion.squares
         if (!finished && now - motion.sentAt < limit) {
-            show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
+            showMotion(motion)
             return true
         }
         val refused = boardSince <= motion.sentAt
+        blocked = refused
         if (refused) {
             reasonUntil = now + timing.placesAnswer
             piecesAskedAt = now
@@ -477,7 +541,7 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         val verdict = if (refused) "nothing moved" else "stopped part way"
         output.journal("target NOT reached: $verdict after ${now - motion.sentAt} ms, try $attempts: ${describe(board, view(motion.target))}")
         // The motors may still start late for an old target. Confirm the new one, even if it looks right.
-        if (motion.target != view(want)) driveAnyway = true
+        if (motion.goal != view(want)) driveAnyway = true
         ended = motion
         this.motion = null
         return false
@@ -485,14 +549,15 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
 
     /**
      * The motors have finished, but a piece is already in the hand or on its new square.
-     * It must come from a square that the motors did not have to change. Else they can have left it like this.
+     * It must come from a square that the motors did not have to change. Else they can have left it like this,
+     * for example a captured piece on the last rank, which looks like a promotion while the pawn still stands beside it.
      */
     private fun userWasFaster(board: Placement, want: Placement, ended: Motion): Boolean {
         if (ended.target != view(want)) return false
         val byMotors = view(ended.start).diff(want)
         val wrong = want.diff(board)
         val move = candidates[board]?.move
-        val byHand = if (move != null) move.from !in byMotors else wrong.size <= 2 && wrong.all { board[it] == EMPTY && it !in byMotors }
+        val byHand = if (move != null) move.from !in byMotors && wrong.any { it !in byMotors } else wrong.size <= 2 && wrong.all { board[it] == EMPTY && it !in byMotors }
         if (byHand) output.journal("target reached, and the user already moves: ${describe(want, board)}")
         return byHand
     }
@@ -503,9 +568,9 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
      */
     private fun finished(board: Placement, want: Placement, ended: Motion): Placement? {
         val byMotors = view(ended.start).diff(want)
-        if (ended.target != view(want) || byMotors.size > 4) return null
+        if (ended.goal != view(want) || byMotors.size > 4) return null
         val cells = board.cells.toCharArray()
-        for (square in byMotors) cells[square] = want[square]
+        for (square in byMotors + view(ended.start).diff(view(ended.target))) cells[square] = want[square]
         return Placement(String(cells))
     }
 
@@ -518,24 +583,26 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         refused = null
         if (pending.let { it != null && now >= it.deadline }) pending = null
         light(lastMove.associateWith { Light.GREEN })
-        val problem = problem
         when {
             page.solved -> show(Phase.OVER, Text("Puzzle solved", "Problema resuelto"))
             page.over -> show(Phase.OVER, Text("Game over", "Partida terminada"))
-            problem != null -> show(Phase.BAD_PLACE, problem.text, headline = Text("A piece is in a bad place", "Hay una pieza mal colocada"))
-            page.mode == Mode.PEOPLE && page.userIsWhite == null ->
-                show(Phase.IN_SYNC, Text("Waiting for your game to start", "Esperando a que empiece tu partida"))
-            candidates.isEmpty() -> show(Phase.IN_SYNC, withStandIns(Text("Waiting for the opponent", "Esperando al rival")))
-            page.maySend -> show(Phase.IN_SYNC, withStandIns(Text("Your move", "Te toca")), yourTurn = true)
-            else -> show(Phase.IN_SYNC, withStandIns(Text("Your move. Play it on the screen.", "Te toca. Juega en la pantalla.")), yourTurn = true)
+            page.mode == Mode.PEOPLE && page.userIsWhite == null -> ready(Text("Waiting for your game to start", "Esperando a que empiece tu partida"))
+            candidates.isEmpty() -> ready(Text("Waiting for the opponent", "Esperando al rival"))
+            page.maySend -> ready(Text("Your move", "Te toca"), yourTurn = true)
+            else -> ready(Text("Your move. Play it on the screen.", "Te toca. Juega en la pantalla."), yourTurn = true)
         }
+    }
+
+    /** The line has space for one more sentence: a hint about a bad place, else which pawn is a rook now. */
+    private fun ready(text: Text, yourTurn: Boolean = false) {
+        val hint = problem?.hint?.takeIf { placeHints }
+        if (hint != null) light(lights, near(problem))
+        val more = hint ?: shown?.let(::standIns)
+        show(Phase.IN_SYNC, more?.let { Text("${text.en.trimEnd('.')}. ${it.en}", "${text.es.trimEnd('.')}. ${it.es}") } ?: text, yourTurn, hint = hint)
     }
 
     private fun standIns(shown: Shown) = shown.standIns.takeIf { it.isNotEmpty() }?.sorted()?.map { standsFor(it, shown.position.placement[it]) }
         ?.let { all -> Text(all.joinToString(" ") { it.en }, all.joinToString(" ") { it.es }) }
-
-    /** The player must not forget which pawn is a rook now. */
-    private fun withStandIns(text: Text) = shown?.let(::standIns)?.let { Text("${text.en.trimEnd('.')}. ${it.en}", "${text.es.trimEnd('.')}. ${it.es}") } ?: text
 
     private fun userMoves(page: Page, board: Placement, want: Placement, now: Long) {
         val candidate = candidates[board] ?: ended?.let { candidates[finished(board, want, it)] }
@@ -633,26 +700,80 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
             return show(Phase.USER_MOVING, Text("Waiting until nobody touches the pieces", "Esperando a que nadie toque las piezas"))
         }
         if (now < reasonUntil) return show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
-        val problem = problem
-        if (attempts >= timing.motionTries || attempts > 0 && problem != null) {
-            light(want.diff(board).associateWith { Light.RED })
+        if (attempts == 0) detourTried = false
+        if (unblock && blocked && attempts in 1 until timing.motionTries && !detourTried && problem?.trouble != Trouble.MISSING) {
+            detourTried = true
+            detour(board, want)?.let {
+                output.journal("detour: ${describe(board, it)}")
+                return start(board, it, want, now)
+            }
+        }
+        val reason = reason
+        if (attempts >= timing.motionTries || attempts > 0 && reason != null) {
+            // The squares beside the piece that the user must move, else those of the move.
+            val near = near(reason)
+            if (near.isEmpty()) light(want.diff(board).associateWith { Light.RED }) else light(emptyMap(), near)
             return show(
                 Phase.STUCK,
-                problem?.text
+                reason?.explain(alertLights)
                     ?: describe(board, want).let { Text("Finish by hand: $it.", "Termina a mano: ${it.es}.") },
                 headline = Text("The board is stuck", "El tablero está atascado"),
             )
         }
         attempts++
+        output.journal("move board, try $attempts: ${describe(board, want)}")
+        start(board, want, want, now)
+    }
+
+    private fun start(board: Placement, target: Placement, want: Placement, now: Long) {
         driveAnyway = false
         // From here on the motors change the board, so a new position is no move of the user.
         armed = null
+        val next = Motion(view(board), view(target), view(want), frees = target != want || ended?.frees == true && !blocked, now)
         ended = null
-        motion = Motion(view(board), view(want), now)
-        output.journal("move board, try $attempts: ${describe(board, want)}")
-        output.moveBoard(view(want))
-        light(emptyMap())
-        show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
+        motion = next
+        output.moveBoard(view(target))
+        light(if (next.frees) ALARM else emptyMap())
+        showMotion(next)
+    }
+
+    private fun showMotion(motion: Motion) =
+        if (!motion.frees) show(Phase.MOVING, Text("The board is moving", "Moviendo las piezas"))
+        else show(
+            Phase.MOVING,
+            if (alertLights) Text("It moves some pieces to make space. Do not touch them until the red lights go out.", "Está recolocando algunas piezas. No las toques hasta que se apaguen las luces rojas.")
+            else Text("It moves some pieces to make space. Do not touch them until it has finished.", "Está recolocando algunas piezas. No las toques hasta que termine."),
+            headline = Text("The board is freeing itself", "El tablero se está desatascando"),
+            boardRepairs = true,
+        )
+
+    /**
+     * For a legal move the board moves only the pieces of this move, and refuses while others stand too close together.
+     * For any other change it first makes space, also in the strips. So the piece goes over a square that no piece reaches from there.
+     * Only a piece of the side that has just moved: else the position could look like a move of the user.
+     */
+    private fun detour(board: Placement, want: Placement): Placement? {
+        val whiteToMove = shown?.position?.whiteToMove ?: return null
+        val changed = board.diff(want)
+        // More than one move: then the board has already tried to make space.
+        if (changed.size > 4) return null
+        // The king first, because of castling.
+        val from = changed.filter { board[it] != EMPTY && board[it].isUpperCase() != whiteToMove }.maxByOrNull { board[it].lowercaseChar() == 'k' } ?: return null
+        val to = changed.firstOrNull { want[it] == board[from] } ?: return null
+        val over = board.cells.indices
+            .filter { board[it] == EMPTY && want[it] == EMPTY && it / 8 in 1..6 && !reachable(from, it) }
+            .minByOrNull { Spot.of(it).distance(Spot.of(to)) } ?: return null
+        val cells = board.cells.toCharArray()
+        cells[over] = cells[from]
+        cells[from] = EMPTY
+        return Placement(String(cells))
+    }
+
+    /** By any piece: along a line, along a diagonal, or like a knight. */
+    private fun reachable(from: Int, to: Int): Boolean {
+        val columns = abs(from % 8 - to % 8)
+        val rows = abs(from / 8 - to / 8)
+        return columns == 0 || rows == 0 || columns == rows || columns * rows == 2
     }
 
     private val Page.maySend get() = mode.maySend || mode == Mode.PEOPLE && playPeople
@@ -704,16 +825,27 @@ class GameCore(private val output: Output, timing: Timing = Timing()) {
         return found
     }
 
-    private fun light(squares: Map<Int, Light>) {
+    private fun light(squares: Map<Int, Light>, blinking: List<Int> = emptyList()) {
         lights = squares
-        val onBoard = if (turned) squares.mapKeys { 63 - it.key } else squares
-        if (onBoard == shownLights) return
-        shownLights = onBoard
-        output.lights(onBoard)
+        this.blinking = blinking
     }
 
-    private fun show(phase: Phase, text: Text, yourTurn: Boolean = false, headline: Text? = null, boardRepairs: Boolean = false) {
-        val status = Status(phase, text, yourTurn, headline, boardRepairs)
+    private fun near(problem: PlaceProblem?) = problem?.near.orEmpty().map { if (turned) 63 - it else it }
+
+    private fun sendLights(now: Long) {
+        // Red means "look here" or "do not touch", so it must not stay when nothing of this is on the screen any more.
+        if ((Light.RED in lights.values || blinking.isNotEmpty()) && shownStatus?.phase in setOf(Phase.PAUSED, Phase.NO_PAGE, Phase.NO_GAME, Phase.PAGE_CHANGED)) light(emptyMap())
+        if (blinking.isEmpty()) blinksSince = now
+        val time = (now - blinksSince) / timing.blink
+        val on = (if (time % 2 == 0L) lights + redOn(blinking) else lights).filterValues { alertLights || it != Light.RED }
+        val onBoard = if (turned) on.mapKeys { 63 - it.key } else on
+        if (!linkReady || onBoard == shownLights) return
+        shownLights = onBoard
+        output.lights(onBoard, repeats = time > 0)
+    }
+
+    private fun show(phase: Phase, text: Text, yourTurn: Boolean = false, headline: Text? = null, boardRepairs: Boolean = false, hint: Text? = null) {
+        val status = Status(phase, text, yourTurn, headline, boardRepairs, hint)
         if (status == shownStatus) return
         if (phase != shownStatus?.phase) output.journal("$phase: ${status.full}")
         shownStatus = status

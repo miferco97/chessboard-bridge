@@ -56,7 +56,7 @@ class Bridge(
     fun tick(now: Long) {
         driver.tick(now)
         core.tick(now)
-        showNotice(notice.update(screen.status, now))
+        showNotice(nextNotice(now))
     }
 
     fun closeNotice() {
@@ -67,8 +67,10 @@ class Bridge(
     /** The user wants to read a closed notice again. */
     fun openNotice(now: Long) {
         notice.open()
-        showNotice(notice.update(screen.status, now))
+        showNotice(nextNotice(now))
     }
+
+    private fun nextNotice(now: Long) = notice.update(screen.status, screen.sight.problem, alertLights, now)
 
     private fun showNotice(next: Status?) {
         val closed = notice.isClosed(screen.status)
@@ -96,6 +98,9 @@ class Bridge(
 
     var playPeople by core::playPeople
     var nextPuzzle by core::nextPuzzle
+    var placeHints by core::placeHints
+    var unblock by core::unblock
+    var alertLights by core::alertLights
 
     val matchScreen get() = core.matchScreen
     val otherSide get() = core.turnedByUser
@@ -148,7 +153,8 @@ class Bridge(
 
     override fun stopBoard() = driver.send("motors", MoveProtocol.STOP, urgent = true)
 
-    override fun lights(squares: Map<Int, Light>) = driver.send("lights", MoveProtocol.lights(squares), withReply = false)
+    override fun lights(squares: Map<Int, Light>, repeats: Boolean) =
+        driver.send("lights", MoveProtocol.lights(squares), withReply = false, quiet = repeats)
 
     override fun play(move: Move, attempt: Int) = pagePort.play(move, attempt, core.playPeople)
 

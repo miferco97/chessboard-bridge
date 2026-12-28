@@ -2,6 +2,7 @@ package app.chessboardbridge.core
 
 import java.util.PriorityQueue
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 
 /** Virtual time. Nothing here waits for real. */
@@ -29,9 +30,9 @@ class World {
 const val SET = "PPPPPPPPRRNNBBQQKpppppppprrnnbbqqk"
 
 /** A Chessnut Move as documented: it speaks bytes, is silent while moving, and can misbehave. */
-class SimBoard(private val world: World, private val streams: Boolean, reversed: Boolean = false) : Radio {
+class SimBoard(private val world: World, private val streams: Boolean, reversed: Boolean = false, start: String = START) : Radio {
     lateinit var driver: BoardDriver
-    var pieces = Placement.fromFen(START)!!.let { if (reversed) it.rotated() else it }
+    var pieces = Placement.fromFen(start.substringBefore(' '))!!.let { if (reversed) it.rotated() else it }
         private set
     var reachable = true
     /** Android sometimes refuses the first try (code 133). */
@@ -49,6 +50,8 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
     var startDelay = 0L
     /** Pieces that are not on a square: number in the board's list to raw x and y. The others stand in a strip. */
     val beside = mutableMapOf<Int, Pair<Int, Int>>()
+    /** The least distance in a strip. The reports are rounded, so the same report can be good or bad. */
+    var closeBeside = 0.6
     /** What a person does to the pieces before the first report after the next motion. */
     var handAtTheEnd: ((Placement) -> Placement)? = null
     /** Squares of the last motion. */
@@ -139,7 +142,10 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
         real(target)
         val mine = ++motion
         if (ignoreTargets > 0) { ignoreTargets--; return }
-        if (refuses()) return
+        val single = isSingleMove(target)
+        if (refuses(target, single)) return
+        // For any other change the real board also spreads the pieces in the strips.
+        if (!single && pieces != target) beside.values.removeAll { it != AWAY }
         if (busy) problem = "a new target arrived while the pieces were moving"
         val squares = pieces.diff(target)
         placed = squares
@@ -161,7 +167,7 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
 
     private fun places(): List<Pair<Int, Int>> {
         val squares = pieces.cells.indices.filter { pieces[it] != EMPTY }.toMutableList()
-        val free = ArrayDeque(listOf(254, 1).flatMap { x -> (0..10).map { x to 12 + 22 * it } })
+        val free = ArrayDeque(PARKED)
         return SET.mapIndexed { index, piece ->
             val square = squares.firstOrNull { pieces[it] == piece }
             if (square != null) squares.remove(square)
@@ -170,12 +176,40 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
         }
     }
 
-    /** The real board refuses every target while a piece stands on the edge or touches another one. */
-    private fun refuses(): Boolean {
+    /** The real board knows the rules of chess. Here it is enough that each piece can go there on an empty board. */
+    private fun isSingleMove(target: Placement): Boolean {
+        val changed = pieces.diff(target)
+        val arrived = changed.filter { target[it] != EMPTY }
+        return changed.size in 2..4 && arrived.all { to ->
+            changed.any { from ->
+                val columns = abs(from % 8 - to % 8)
+                val rows = abs(from / 8 - to / 8)
+                from != to && pieces[from] != EMPTY && (columns == 0 || rows == 0 || columns == rows || columns * rows == 2)
+            }
+        }
+    }
+
+    /**
+     * As the real board: a piece over the edge stops everything, two close pieces stop a [single] move, and two that touch stop everything.
+     * A piece that has left the board matters only when it is needed.
+     */
+    private fun refuses(target: Placement, single: Boolean): Boolean {
         val places = places()
-        return beside.any { (index, place) -> places[index] == place && (place.second == 0 || places.withIndex().any { (other, it) ->
-            other != index && it.first == place.first && abs(it.second - place.second) < 18
-        }) }
+        fun isBeside(place: Pair<Int, Int>) = place.first < 26 || place.first > 229
+        fun tooNear(a: Pair<Int, Int>, b: Pair<Int, Int>) = hypot((a.first - b.first) / 25.4, (a.second - b.second) / 31.9) <
+            if (!single) 0.57 else if (isBeside(a) && isBeside(b)) closeBeside else 0.655
+        return beside.any { (index, place) ->
+            if (places[index] != place) return@any false
+            if (place == AWAY) return@any target.cells.count { it == SET[index] } > places.indices.count { SET[it] == SET[index] && places[it] != AWAY }
+            place.second == 0 || places.any { it != place && it != AWAY && tooNear(it, place) }
+        }
+    }
+
+    private companion object {
+        val AWAY = 0 to 0
+        /** Where the real board parks captured pieces: beside the squares in two columns on each side. */
+        val PARKED = listOf(254, 1).flatMap { x -> listOf(14, 46, 79, 111, 143, 172, 201, 229).map { x to it } } +
+            listOf(240, 16).flatMap { x -> listOf(29, 61, 95, 128, 158, 187, 215, 242).map { x to it } }
     }
 
     /** A person changes the pieces. */
@@ -210,9 +244,9 @@ class SimBoard(private val world: World, private val streams: Boolean, reversed:
 }
 
 /** A bot game on a page. The user plays white or black. */
-class SimPage(private val world: World, private val random: Random, private val userIsWhite: Boolean, val mode: Mode = Mode.BOT) : PagePort {
+class SimPage(private val world: World, private val random: Random, private val userIsWhite: Boolean, val mode: Mode = Mode.BOT, start: String = START) : PagePort {
     lateinit var bridge: Bridge
-    var position = Position.fromFen(START)!!
+    var position = Position.fromFen(start)!!
         private set
     val userMoves = mutableListOf<Move>()
     var refuse = 0
@@ -294,13 +328,15 @@ class Table(
     streams: Boolean = true,
     mode: Mode = Mode.BOT,
     val reversed: Boolean = false,
+    start: String = START,
 ) {
     val world = World()
     val random = Random(seed)
-    val board = SimBoard(world, streams, reversed)
-    val page = SimPage(world, random, userIsWhite, mode)
+    val board = SimBoard(world, streams, reversed, start)
+    val page = SimPage(world, random, userIsWhite, mode, start)
     val journal = mutableListOf<String>()
     val bridge = Bridge(board, page, { source, text -> journal += "${world.now} $source $text" }, onScreen = {})
+    val alerts = Alerts()
     private var beat = 0L
 
     val status get() = bridge.screen.status

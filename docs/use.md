@@ -29,6 +29,15 @@ With a problem, a red window with large letters opens over the page. It says wha
 
 Touch the window or its cross to close it. Touch the red line to open it again.
 
+A hint has a brown window. It tells you about a piece that can stop the board later, and you can go on with your move. The window closes by itself after 10 seconds, and the line keeps the hint, for example "Your move. Move the black pawn beside h1 away from the edge.":
+
+- A captured piece stands on the edge. It stops the motors sooner or later.
+- A piece has left the board for more than 10 seconds. The motors need it for a new game.
+
+When you must move a piece, the four squares beside it blink red on the board until the piece stands well.
+
+There is a soft sound for a hint and another one for a problem, once each. While the board frees itself, you hear the soft one. While the board connects for the first time there is no sound. "Board and settings" can switch off the hints and the sounds.
+
 Beside the battery you see "…" for up to 40 seconds after you switch the board on, because the board does not know its battery yet.
 
 You can think with a piece in your hand. After 3 seconds the line says "Finish your move", and only after about 10 seconds the window says that a piece is missing.
@@ -41,11 +50,19 @@ Touch the line at the top to open "Board and settings". (After you closed a red 
 - **Play against people from the board:** on at first. Your moves on the board also go to games against people. They cannot be undone, and chess.com could restrict your account, because it has not approved this app. In a game of other people the app never sends a move.
 - **Go on to the next puzzle:** off at first. The next puzzle comes 2 seconds after you solve one. After a mistake or a shown solution the puzzle stays.
 - **Keep my pieces on my side:** off at first. The motors turn all pieces around when you play Black. Without it, the app follows the pieces as they stand. "Turn the board" turns them once.
+- **Try to free a stuck board automatically:** on at first. When other pieces stand too close together, the board refuses a move. It then takes the piece over another square first, and the others move apart, while all squares are red. Nothing is sent to chess.com for this. When it is off, the red window tells you at once which piece to move.
+- **Red lights on the board for problems:** on at first. The whole board is red while it frees itself, and the squares beside a badly placed piece blink. When it is off, you see problems only on the screen. The green lights of the last move stay.
+- **Hints about badly placed pieces:** on at first. When it is off, you still see the reason when the board gets stuck.
+- **Sounds for hints and problems:** on at first. The sounds of chess.com stay as they are.
 - **Two waiting times.** The first values are those of the Chessnut Next app: 0.8 s before a move is sent, and 2 s more before a wrong move is taken back.
 
 ## Captured pieces
 
-Captured pieces belong in the strips beside the a-file and the h-file, with some space between them. The motors fetch them from there for a new game.
+Captured pieces belong in the strips beside the a-file and the h-file. The motors fetch them from there for a new game. Three habits keep the board moving:
+
+- Leave some space between the pieces.
+- Keep them away from the edge, most of all in the corners near you.
+- Leave no piece on the table.
 
 ## Another board
 
@@ -69,7 +86,10 @@ The app remembers your board. When it does not find this board, but another Ches
 - **"Board not found":** switch the board on and wait until its green light stays on. The app then connects by itself.
 - **"Bluetooth is off" or "Location is off":** switch it on in the Android settings.
 - **"chess.com does not answer":** press "Reload the page" in the window.
+- **A piece of the opponent first goes to a wrong square:** the board did not want to make the move, because other pieces stand too close together. The app then sends the piece over another square, and the board moves the others apart. Meanwhile all squares are red, and a window says "The board is freeing itself". Do not touch the pieces. After some seconds the piece stands on its own square, and the board shows the last move in green again. "Try to free a stuck board automatically" in "Board and settings" switches this off.
 - **A piece does not move:** the app tries up to three times. Then the window says what to do, and the board lights the squares.
-- **"Stands on the edge" or "is too close":** the board refuses all motions while a captured piece stands in a bad place. Move the piece to the place that the text names. The app then tries again by itself.
+- **"The board is stuck" with a text about the strips:** the board refuses all motions while captured pieces stand in a bad place. It does not help to finish the move by hand, because the next one gets stuck too. Do what the text says. The app then tries again by itself. The text names one piece:
+  1. A piece that stands on the edge.
+  2. Without such a piece, one that is too close to another piece.
 - **"chess.com has changed":** the board cannot follow the game until the app gets a repair, see [development](development.md#when-chesscom-changes). You can still play on the screen.
-- **Any other case:** use Menu, "Send a problem report". Read [what the report holds](privacy.md#the-problem-report) before you attach it to a public issue.
+- **Any other case:** use Menu, "Problem report". You can save it as a file on this device, or send it with another app. Read [what the report holds](privacy.md#the-problem-report) before you attach it to a public issue.

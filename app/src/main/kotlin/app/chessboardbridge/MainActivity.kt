@@ -38,6 +38,11 @@ import app.chessboardbridge.core.Phase
 import app.chessboardbridge.core.Screen
 import app.chessboardbridge.core.Status
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
     private val app get() = application as App
@@ -242,9 +247,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun open(place: Intent) {
+    /** With an [answer] code, the result comes to [onActivityResult]. */
+    private fun open(place: Intent, answer: Int = -1) {
         try {
-            startActivity(place)
+            startActivityForResult(place, answer)
         } catch (error: ActivityNotFoundException) {
             app.log.add("app", "cannot open: $error")
         }
@@ -304,6 +310,7 @@ class MainActivity : Activity() {
         boardPage?.view?.keepScreenOn = awake
         boardPage?.show(screen)
         askAboutPeople(screen.mode)
+        app.sound(screen)
         val code = app.language.code
         val ready = screen.link == Link.READY
         val bad = screen.isProblem
@@ -406,6 +413,8 @@ class MainActivity : Activity() {
     private fun showNotice(notice: Status?, code: String) {
         findViewById<View>(R.id.notice).visibility = if (notice == null) View.GONE else View.VISIBLE
         if (notice == null) return
+        // A hint has its own colour: nothing has stopped yet.
+        findViewById<View>(R.id.notice).background.mutate().setTint(getColor(if (notice.hint != null) R.color.hint else R.color.bad))
         findViewById<TextView>(R.id.noticeHeadline).put(notice.headline!![code])
         findViewById<TextView>(R.id.noticeText).put(notice.text[code])
         findViewById<Button>(R.id.noticeAction).run {
@@ -429,7 +438,7 @@ class MainActivity : Activity() {
             if (app.bridge.driver.link == Link.OFF) R.string.connect_board to ::connect else R.string.disconnect to ::disconnect,
             R.string.reload to ::reload,
             (if (logOpen) R.string.hide_log else R.string.show_log) to { logOpen = !logOpen; showLog() },
-            R.string.share to ::share,
+            R.string.report to ::offerReport,
         )
         PopupMenu(words, anchor).run {
             actions.forEachIndexed { index, (title, _) -> menu.add(0, index, index, title) }
@@ -468,22 +477,49 @@ class MainActivity : Activity() {
         findViewById<ScrollView>(R.id.logPanel).run { post { fullScroll(View.FOCUS_DOWN) } }
     }
 
+    private fun offerReport() {
+        AlertDialog.Builder(words, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle(R.string.report).setMessage(R.string.report_hint)
+            .setPositiveButton(R.string.save) { _, _ -> chooseReportPlace() }
+            .setNegativeButton(R.string.send) { _, _ -> share() }
+            .setNeutralButton(R.string.close, null)
+            .show()
+    }
+
     private fun share() {
-        val file = File(cacheDir, "share/move-bridge-diagnosis.txt")
-        app.log.export("${app.header()}\n${app.bridge.screen}", file) { written ->
-            runOnUiThread {
-                if (!written) return@runOnUiThread explain(R.string.no_report)
-                val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                startActivity(Intent.createChooser(send, words.getString(R.string.share)))
-            }
+        val file = File(cacheDir, "share/chessboard-bridge-report.txt")
+        writeReport({ file.parentFile?.mkdirs(); file.outputStream() }) {
+            val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(send, words.getString(R.string.report)))
         }
     }
+
+    /** Android asks the user for the folder, so the app needs no permission for the storage. */
+    private fun chooseReportPlace() {
+        val time = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
+        open(
+            Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, "chessboard-bridge-$time.txt"),
+            SAVE_REPORT,
+        )
+    }
+
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        val place = data?.data
+        if (code != SAVE_REPORT || result != RESULT_OK || place == null) return
+        writeReport({ contentResolver.openOutputStream(place) ?: throw IOException("no stream for the report") }) { explain(R.string.report_saved) }
+    }
+
+    private fun writeReport(target: () -> OutputStream, done: () -> Unit) =
+        app.log.export("${app.header()}\n${app.bridge.screen}", target) { written ->
+            runOnUiThread { if (written) done() else explain(R.string.no_report) }
+        }
 
     private companion object {
         const val BOTS = "play/computer"
         const val ASK_PERMISSIONS = 1
+        const val SAVE_REPORT = 2
         /** Older ones put some small windows of chess.com outside the screen, as the one that confirms a resignation. */
         const val GOOD_WEBVIEW = 125
     }
