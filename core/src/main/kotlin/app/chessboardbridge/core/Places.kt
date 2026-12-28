@@ -1,5 +1,6 @@
 package app.chessboardbridge.core
 
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -11,6 +12,14 @@ data class Spot(val column: Double, val row: Double) {
     fun rotated() = Spot(7 - column, 7 - row)
     fun distance(other: Spot) = hypot(column - other.column, row - other.row)
 
+    /** The block of four squares around this place, or at the border next to it. */
+    fun block(): List<Int> {
+        // The board parks its pieces beside the middle of a square. Without the shift two blocks would be equally near, and the choice would jump.
+        fun first(place: Double) = floor(place + 0.15).toInt().coerceIn(0, 6)
+        val square = first(row) * 8 + first(column)
+        return listOf(square, square + 1, square + 8, square + 9)
+    }
+
     companion object {
         fun of(square: Int) = Spot((square % 8).toDouble(), (square / 8).toDouble())
     }
@@ -19,35 +28,61 @@ data class Spot(val column: Double, val row: Double) {
 /** Raw coordinates of the squares, measured: a8 = 217, 239 and h1 = 39, 16 with White at the lower side. */
 val PieceBattery.spot get() = Spot((217 - x) / 25.4, (239 - y) / 31.9)
 
-/** A piece that stops the motors. [piece] is its number in the list of the board, [to] a better place for it. */
-data class PlaceProblem(val piece: Int, val text: Text, val to: Spot? = null)
+/** What is wrong. [AWAY] is only a hint, all others explain why the motors do not work. */
+enum class Trouble { AWAY, MISSING, EDGE, CLOSE }
+
+/**
+ * [pieces]: their numbers in the list of the board. [to]: a better place, for a single piece.
+ * [near]: the squares around it as they lie on the board, when it is on the board.
+ * [hint]: a short text for the time before the motors stop. Null when only a refusal of the motors makes it a problem.
+ */
+data class PlaceProblem(val trouble: Trouble, val pieces: Set<Int>, val text: Text, val hint: Text? = null, val to: Spot? = null, val near: List<Int> = emptyList()) {
+    /** The texts can change while a piece slides, but it stays the same problem. */
+    val key get() = trouble to pieces
+
+    /** The [text] for a window. [lit]: the squares [near] blink on the board. */
+    fun explain(lit: Boolean) =
+        if (!lit || near.isEmpty()) text else Text("$text It is where the lights blink.", "${text.es} Está donde parpadean las luces.")
+}
 
 /**
  * Finds pieces that stop the motors. Beside the a-file and the h-file the board has a free strip for captured pieces.
  *
- * Seen on a real board: with a captured pawn on the outer edge (y = 0), half a square from other pieces,
- * the board refused every motor command and gave no reason. A distance of 0.67 square was accepted.
+ * The board gives no reason when it refuses a motor command. For firmware 1.0.39, checked with real games:
+ * - A piece that stands over the outer edge (y = 0 or 255) stops nearly every motion.
+ * - Two pieces with less space than [CLOSE] stop every legal move. For other changes the board makes space, see [GameCore].
+ * - The number of pieces in a strip does not matter.
  */
 class Places(private val pieces: List<PieceBattery>) {
     private val PieceBattery.toEdge get() = min(y, 255 - y)
 
+    /** Just after the start the board does not know its pieces yet. */
+    private val known = pieces.any { it.percent != null }
+
     /**
+     * What the user should know before the motors stop. [away]: a piece that has left the board, if there is one.
      * [turned]: the board stands the other way round, so the names of the squares change.
-     * [refused]: the motors did not start. Only then a small distance counts, because the board itself
-     * may park many pieces close together, for example for a puzzle with few pieces. And only then a piece
-     * is missing, because a piece in the hand looks the same.
      */
-    fun problem(want: Placement, turned: Boolean, refused: Boolean): PlaceProblem? {
-        // Just after the start the board does not know its pieces yet.
-        if (pieces.none { it.percent != null }) return null
-        return (if (refused) missing(want) else null) ?: onTheEdge(turned) ?: if (refused) tooClose(turned) else null
+    fun warning(turned: Boolean, away: Int?): PlaceProblem? {
+        if (!known) return null
+        return onTheEdge(turned) ?: away?.let { index -> PlaceTexts.away(pieces[index].name[0]).let { PlaceProblem(Trouble.AWAY, setOf(index), it, it) } }
+    }
+
+    /**
+     * Why a motion failed, the surest reason first. [refused]: the motors did not start. Only then a small distance counts,
+     * because the reports are rounded, and pieces that nearly touch often are no problem.
+     * [named]: the pieces that the text names now. They stay the reason until they stand well.
+     */
+    fun reason(want: Placement, turned: Boolean, refused: Boolean, named: Set<Int>): PlaceProblem? {
+        if (!known) return null
+        return missing(want) ?: onTheEdge(turned) ?: if (refused) tooClose(turned, named) else null
     }
 
     private fun missing(want: Placement): PlaceProblem? {
         for ((index, piece) in pieces.withIndex()) {
             val needed = want.cells.count { it == piece.name[0] }
             if (!piece.onBoard && needed > pieces.count { it.name == piece.name && it.onBoard }) {
-                return PlaceProblem(index, PlaceTexts.missing(piece.name[0]))
+                return PlaceProblem(Trouble.MISSING, setOf(index), PlaceTexts.missing(piece.name[0]))
             }
         }
         return null
@@ -57,33 +92,55 @@ class Places(private val pieces: List<PieceBattery>) {
         val index = pieces.indexOfFirst { it.onBoard && it.toEdge <= 2 }
         if (index < 0) return null
         val free = freePlace(index)
-        return PlaceProblem(index, PlaceTexts.onTheEdge(pieces[index].name[0], name(pieces[index].spot, turned), free?.let { name(it, turned) }), free)
+        val piece = pieces[index].name[0]
+        val beside = name(pieces[index].spot, turned)
+        return PlaceProblem(
+            Trouble.EDGE, setOf(index), PlaceTexts.onTheEdge(piece, beside, free?.let { name(it, turned) }), PlaceTexts.offTheEdge(piece, beside), free,
+            near = pieces[index].spot.block(),
+        )
     }
 
-    private fun tooClose(turned: Boolean): PlaceProblem? {
-        for (a in pieces.indices) for (b in a + 1 until pieces.size) {
-            val pair = listOf(a, b).filter { pieces[it].spot.isBeside }
-            if (pair.isEmpty() || !pieces[a].onBoard || !pieces[b].onBoard) continue
-            if (pieces[a].spot.distance(pieces[b].spot) >= 0.6) continue
-            val index = pair.minBy { pieces[it].toEdge }
-            val free = freePlace(index)
-            val text = PlaceTexts.tooClose(
-                pieces[index].name[0], name(pieces[index].spot, turned), free?.let { name(it, turned) }, pieces[a + b - index].name[0],
-            )
-            return PlaceProblem(index, text, free)
+    /** The two pieces with the least space between them. It is enough to move one of them. */
+    private fun tooClose(turned: Boolean, named: Set<Int>): PlaceProblem? {
+        val on = pieces.indices.filter { pieces[it].onBoard }
+        fun space(a: Int, b: Int) =
+            pieces[a].spot.distance(pieces[b].spot) - if (pieces[a].spot.isBeside && pieces[b].spot.isBeside) CLOSE_BESIDE else CLOSE
+        val close = on.flatMap { a -> on.filter { it > a && space(a, it) < ROUNDING }.map { a to it } }
+        val (a, b) = close.filter { (a, b) -> a in named || b in named }.ifEmpty { close }.minByOrNull { (a, b) -> space(a, b) } ?: return null
+        val beside = listOf(a, b).filter { pieces[it].spot.isBeside }
+        if (beside.isEmpty()) {
+            val index = listOf(a, b).run { firstOrNull(named::contains) ?: maxBy { pieces[it].spot.run { distance(Spot.of(square)) } } }
+            return PlaceProblem(Trouble.CLOSE, setOf(index), PlaceTexts.offCentre(pieces[index].name[0], name(pieces[index].spot, turned)), near = pieces[index].spot.block())
         }
-        return null
+        // Of two pieces in a strip, the one that has less space to its other neighbours.
+        val index = beside.firstOrNull(named::contains) ?: beside.minBy { piece -> on.filter { it != a && it != b }.minOfOrNull { space(piece, it) } ?: 0.0 }
+        val free = freePlace(index)
+        return PlaceProblem(
+            Trouble.CLOSE, setOf(index),
+            PlaceTexts.tooClose(pieces[index].name[0], name(pieces[index].spot, turned), free?.let { name(it, turned) }), to = free, near = pieces[index].spot.block(),
+        )
     }
 
-    /** The nearest place in a strip with one square of space around it. */
+    /** The nearest place in a strip with one square of space around it. When there is none, the place with the most space. */
     private fun freePlace(index: Int): Spot? {
         val others = pieces.filterIndexed { i, other -> i != index && other.onBoard }
-        return listOf(-1.4, 8.4).flatMap { column -> (0..7).map { Spot(column, it.toDouble()) } }
-            .filter { place -> others.all { it.spot.distance(place) >= 1.0 } }
-            .minByOrNull { pieces[index].spot.distance(it) }
+        fun space(place: Spot) = others.minOfOrNull { it.spot.distance(place) } ?: 8.0
+        val places = listOf(-1.4, 8.4).flatMap { column -> (0..7).map { Spot(column, it.toDouble()) } }
+        return places.filter { space(it) >= 1.0 }.minByOrNull { pieces[index].spot.distance(it) }
+            ?: places.maxBy(::space).takeIf { space(it) >= ENOUGH }
     }
 
     private fun name(spot: Spot, turned: Boolean) = squareName(if (turned) 63 - spot.square else spot.square)
+
+    private companion object {
+        /** In squares: the least distance that the board accepts, and for two pieces in a strip. It parks pieces about 0.8 apart. */
+        const val CLOSE = 0.655
+        const val CLOSE_BESIDE = 0.6
+        /** The reports hold whole numbers, so a distance can be this much smaller. */
+        const val ROUNDING = 0.04
+        /** For a piece in a strip, when there is no better place. */
+        const val ENOUGH = 0.8
+    }
 }
 
 /** What a drawing of the board needs. Squares are named as on chess.com. */

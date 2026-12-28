@@ -6,6 +6,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+/** Lights of the board: all dark, and the corner beside a1 as the board lies. */
+private val DARK = MoveProtocol.lights(emptyMap()).hex()
+private val CORNER_LIT = MoveProtocol.lights(listOf(48, 49, 56, 57).associateWith { Light.RED }).hex()
+
 class BridgeTest {
     private fun ready(table: Table) = table.apply { start(); waitFor(Phase.IN_SYNC); }
 
@@ -73,15 +77,85 @@ class BridgeTest {
     @Test fun pieceOnTheEdgeIsNamedAndTheMotionTriedAgain() {
         for ((reversed, square) in listOf(false to "a1", true to "h8")) ready(Table(23, reversed = reversed)).run {
             board.beside[32] = 255 to 0
-            waitFor(Phase.BAD_PLACE, 8_000)
-            assertTrue("Black queen beside $square stands on the edge. Move it " in status.text.en, status.text.en)
+            assertTrue(run(8_000) { status.hint != null })
+            assertEquals("Your move. Move the black queen beside $square away from the edge.", status.full.en)
+            assertEquals("Te toca. Aparta del borde la dama negra junto a $square.", status.full.es)
+            val name = if (reversed) "h8" else "a1"
+            run(200)
+            val open = bridge.screen.notice!!
+            assertEquals("Pieza mal colocada", open.headline?.es)
+            assertTrue(open.text.es.startsWith("La dama negra junto a $name está en el borde. ") && open.text.es.endsWith(" Está donde parpadean las luces."), open.text.es)
+            assertEquals(setOf(CORNER_LIT, DARK), blinks(5_000), "the four squares in the corner of the piece")
+            assertTrue(bridge.screen.notice != null && status.yourTurn, "the user can play")
+            assertTrue(run(6_000) { bridge.screen.notice == null }, "a hint closes by itself")
+            assertFalse(run(10_000) { bridge.screen.notice != null || status.hint == null }, "it opens once, and the line keeps it")
+            assertEquals(setOf(CORNER_LIT, DARK), blinks(5_000), "until the piece stands well")
             userPlays(move("e2e4"))
             waitFor(Phase.STUCK, 20_000)
-            assertTrue("Black queen beside $square" in status.text.en, status.text.en)
-            assertEquals(1, board.targets, "one refusal is enough")
+            assertTrue("The black queen beside $square stands on the edge. Move it " in status.text.en, status.text.en)
+            assertEquals(2, board.targets, "one refusal and one detour are enough")
+            run(500)
+            assertTrue(status.text.en.endsWith(" It is where the lights blink."), status.text.en)
+            assertEquals(setOf(CORNER_LIT, DARK), blinks(5_000))
+            assertEquals("The board is stuck", bridge.screen.notice?.headline?.en)
             board.beside[32] = 254 to 143
             assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == view(page.placement) }, "no Retry needed: $status")
+            run(1_000)
+            assertEquals(1, blinks(5_000).size, "nothing blinks any more")
+            assertEquals(null, bridge.screen.notice)
         }
+    }
+
+    /** What the board shows in the next [ms]. */
+    private fun Table.blinks(ms: Long): Set<String> {
+        val before = board.lights.size
+        run(ms)
+        return board.lights.drop(before).ifEmpty { listOf(board.lights.last()) }.toSet()
+    }
+
+    @Test fun redLightsCanBeSwitchedOff() = ready(crowdedCorner()).run {
+        board.closeBeside = 0.63
+        bridge.alertLights = false
+        board.beside[32] = 255 to 0
+        assertTrue(run(8_000) { status.hint != null })
+        run(200)
+        assertTrue(bridge.screen.notice!!.text.en.endsWith("Move it away from the edge."), "the window comes as before: ${bridge.screen.notice}")
+        assertEquals(setOf(DARK), blinks(5_000))
+        board.beside[32] = 6 to 64
+        assertTrue(run(8_000) { status.hint == null })
+        page.touch(move("d7d6"))
+        assertTrue(run(20_000) { status.headline != null })
+        assertEquals("It moves some pieces to make space. Do not touch them until it has finished.", status.text.en)
+        assertTrue(run(20_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "$status")
+        run(1_000)
+        val moved = MoveProtocol.lights(mapOf(11 to Light.GREEN, 19 to Light.GREEN)).hex()
+        assertEquals(moved, board.lights.last(), "the last move stays green")
+        assertTrue(board.lights.none { lights -> lights.drop(6).any { it == '1' } }, "no red light at all")
+        bridge.alertLights = true
+        board.beside[32] = 255 to 0
+        assertTrue(run(8_000) { status.hint != null })
+        assertTrue(blinks(3_000).size == 2, "on again without a new start")
+    }
+
+    @Test fun userClosesAHint() = ready(Table(49)).run {
+        board.beside[32] = 255 to 0
+        assertTrue(run(8_000) { bridge.screen.notice != null })
+        bridge.closeNotice()
+        assertFalse(run(20_000) { bridge.screen.notice != null || bridge.screen.noticeClosed }, "closed stays closed")
+        board.beside[32] = 254 to 143
+        assertTrue(run(8_000) { status.hint == null })
+        board.beside[32] = 255 to 0
+        assertTrue(run(8_000) { bridge.screen.notice != null }, "a new hint opens again")
+    }
+
+    /** The places are those where the board parks its pieces. A report can be wrong by one. */
+    @Test fun blockOfSquaresBesideAPiece() {
+        fun block(x: Int, y: Int) = PieceBattery("p", x, y, 90).spot.block().map(::squareName)
+        assertEquals(listOf("g2", "h2", "g1", "h1"), block(0, 14))
+        assertEquals(listOf("a8", "b8", "a7", "b7"), block(255, 254))
+        assertEquals(listOf("g8", "h8", "g7", "h7"), block(50, 236), "between g8 and h8")
+        for (y in listOf(14, 46, 79, 111, 143, 172, 201, 229)) for (x in listOf(0, 255)) assertEquals(1, (y - 1..y + 1).map { block(x, it) }.toSet().size, "$x, $y")
+        for (y in listOf(29, 61, 95, 128, 158, 187, 215, 242)) for (x in listOf(16, 240)) assertEquals(1, (y - 1..y + 1).map { block(x, it) }.toSet().size, "$x, $y")
     }
 
     /** Seen on the real board: after three tries it said only "finish by hand", and the pawn on the edge 7 s later. */
@@ -90,8 +164,8 @@ class BridgeTest {
         userPlays(move("e2e4"))
         board.beside[32] = 255 to 0
         waitFor(Phase.STUCK, 20_000)
-        assertTrue("Black queen beside a1 stands on the edge" in status.text.en, status.text.en)
-        assertEquals(1, board.targets, "one refusal is enough")
+        assertTrue("The black queen beside a1 stands on the edge" in status.text.en, status.text.en)
+        assertEquals(2, board.targets, "one refusal and one detour are enough")
         board.beside[32] = 254 to 143
         assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "no Retry needed: $status")
     }
@@ -104,13 +178,251 @@ class BridgeTest {
         assertEquals(Phase.IN_SYNC, status.phase)
         userPlays(move("e2e4"))
         waitFor(Phase.STUCK, 20_000)
-        assertTrue(run(5_000) { "Black queen beside h4 is too close to the white queen." in status.text.en }, status.text.en)
-        assertTrue(
-            "La dama negra junto a h4 está demasiado cerca de la dama blanca. Muévela al sitio libre junto a" in status.text["es"],
-            status.text["es"],
-        )
+        assertTrue(run(5_000) { "is too close to another piece" in status.text.en }, status.text.en)
         board.beside[32] = 1 to 60
         assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "no Retry needed: $status")
+    }
+
+    /**
+     * Seen in a real game: 11 pieces beside the h-file and 4 beside the a-file, three of them close together in the corner.
+     * The board refused nine commands, and the app said only "finish by hand". The places are the real ones.
+     */
+    private fun crowdedCorner(reversed: Boolean = false) = Table(41, reversed = reversed, mode = Mode.PEOPLE, start = "2b5/prnkR3/6r1/1p3pB1/2PP4/P7/1P3PPP/R5K1 b - - 0 27").apply {
+        val strips = mapOf(
+            'P' to listOf(254 to 173), 'N' to listOf(16 to 157, 0 to 171), 'B' to listOf(240 to 128), 'Q' to listOf(255 to 143, 0 to 229),
+            'p' to listOf(250 to 100, 7 to 96, 10 to 24, 10 to 4, 2 to 41), 'n' to listOf(13 to 204), 'b' to listOf(10 to 118), 'q' to listOf(0 to 143, 6 to 64),
+        )
+        for ((piece, places) in strips) for ((index, place) in SET.indices.filter { SET[it] == piece }.takeLast(places.size).zip(places)) board.beside[index] = place
+    }
+
+    /** The board refuses the legal move, and makes space for any other change. Seen on the real board with a pawn that touched the one on h2. */
+    @Test fun crowdedCornerIsSolvedByADetour() {
+        for (reversed in listOf(false, true)) ready(crowdedCorner(reversed)).run {
+            board.closeBeside = 0.63
+            assertFalse(run(10_000) { status.hint != null }, "the same crowd is often no problem, so there is no hint before")
+            page.touch(move("d7d6"))
+            assertTrue(run(20_000) { status.headline != null }, "$status")
+            // The lights leave the radio just after the command for the motors.
+            run(500)
+            assertEquals("El tablero se está desatascando. Está recolocando algunas piezas. No las toques hasta que se apaguen las luces rojas.", bridge.screen.notice?.full?.es)
+            val heard = mutableListOf<Alert>()
+            val lit = mutableSetOf<String>()
+            // To the end of the motion after the detour.
+            assertFalse(run(20_000) {
+                alerts.next(bridge.screen)?.let(heard::add)
+                if (board.targets in 2..3 && status.phase == Phase.MOVING) board.lights.lastOrNull()?.let(lit::add)
+                status.headline?.en !in setOf(null, "The board is freeing itself")
+            }, "$status")
+            assertEquals(listOf(Alert.HINT), heard)
+            assertEquals(setOf("43 20" + " 11".repeat(32)), lit, "all squares are red until the piece stands on its own square")
+            assertEquals(null, bridge.screen.notice)
+            val moved = listOf(11, 19).associate { (if (reversed) 63 - it else it) to Light.GREEN }
+            assertEquals(MoveProtocol.lights(moved).hex(), board.lights.last(), "then the last move, as always")
+            assertEquals(3, board.targets, "refused, the detour, and the move")
+            assertEquals(listOf("detour: d7 empty, black king on e4"), journal.map { it.substringAfter("game ") }.filter { it.startsWith("detour") })
+            assertTrue(status.phase == Phase.IN_SYNC && status.yourTurn && board.pieces == view(page.placement), "$status")
+            pageHas()
+        }
+    }
+
+    /** Red lights mean "do not touch", so they must not stay when the motors rest. */
+    @Test fun redLightsGoOutAfterAStop() = ready(crowdedCorner()).run {
+        board.closeBeside = 0.63
+        page.touch(move("d7d6"))
+        assertTrue(run(20_000) { status.headline != null && board.lights.last() == "43 20" + " 11".repeat(32) }, "$status")
+        bridge.stop(world.now)
+        run(2_000)
+        assertEquals("43 20" + " 00".repeat(32), board.lights.last())
+        assertEquals(null, bridge.screen.notice)
+        bridge.retry(world.now)
+        assertTrue(run(20_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "$status")
+        run(1_000)
+        assertEquals(MoveProtocol.lights(mapOf(11 to Light.GREEN, 19 to Light.GREEN)).hex(), board.lights.last())
+    }
+
+    /** Without the detour the user gets the reason after the first refusal. Switched on again, the board frees itself. */
+    @Test fun detourCanBeSwitchedOff() = ready(crowdedCorner()).run {
+        board.closeBeside = 0.63
+        bridge.unblock = false
+        page.touch(move("d7d6"))
+        waitFor(Phase.STUCK, 20_000)
+        assertTrue("is too close to another piece" in status.text.en, status.text.en)
+        run(10_000)
+        assertEquals(1, board.targets, "one refusal, and no other motion")
+        assertTrue(journal.none { "detour" in it })
+        bridge.unblock = true
+        assertTrue(run(20_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "$status")
+        assertEquals(3, board.targets, "the detour, and the move")
+        pageHas()
+    }
+
+    /** When the detour does not help either, one piece is named, and no other one while the user moves it. */
+    @Test fun crowdedCornerOfARealGameIsNamed() {
+        for ((reversed, corner, free) in listOf(Triple(false, "h1", "h3"), Triple(true, "a8", "a6"))) ready(crowdedCorner(reversed)).run {
+            board.closeBeside = 0.63
+            board.ignoreTargets = 2
+            page.touch(move("d7d6"))
+            waitFor(Phase.STUCK, 20_000)
+            assertEquals(2, board.targets, "one refusal and one detour are enough")
+            val problem = bridge.screen.sight.problem!!
+            val pawn = problem.pieces.single()
+            assertEquals(10 to 24, board.beside[pawn], "it is close to both others")
+            assertTrue(status.text.en.startsWith("The black pawn beside $corner is too close to another piece. Move it to the free place beside "), status.text.en)
+            assertTrue(status.text.es.startsWith("El peón negro junto a $corner está demasiado cerca de otra pieza. Muévelo al sitio libre junto a "), status.text.es)
+            board.beside[pawn] = 0 to 0
+            assertFalse(run(3_000) { board.targets > 2 }, "the motors wait for the hand in the strip")
+            board.beside[pawn] = 253 to 48
+            assertTrue(run(8_000) { status.phase == Phase.IN_SYNC && status.yourTurn && board.pieces == view(page.placement) }, "no Retry needed: $status")
+        }
+    }
+
+    /** Real case: a knight stood between g8 and h8, beside the rook. */
+    @Test fun pieceThatIsNotOnItsSquareIsNamed() {
+        val pieces = listOf(PieceBattery("n", 55, 240, 90), PieceBattery("r", 39, 238, 90))
+        val problem = Places(pieces).reason(Placement.fromFen("6nr/8/8/8/8/8/8/8")!!, turned = false, refused = true, named = emptySet())
+        assertNotNull(problem)
+        assertEquals(setOf(0), problem.pieces)
+        assertEquals("The black knight on g8 is too close to another piece. Put it in the middle of its square.", problem.text.en)
+        assertEquals("El caballo negro de g8 está demasiado cerca de otra pieza. Ponlo en el centro de su casilla.", problem.text.es)
+    }
+
+    /** The user plays while the piece of the opponent is on its detour. */
+    @Test fun moveDuringADetourIsSentAndNotTakenBack() = Rig().run {
+        val before = start("1nb1k2r/rp2p2p/3p2p1/p1p2p2/2BbPP1P/3P2P1/PP5K/4RN2 b k - 1 20")
+        val after = before.play(before.move("h7h5"))
+        page(after, "w", 5_000)
+        var now = 5_000L
+        var commands = 0
+        fun step(board: Placement) {
+            now += 100
+            if (targets.size > commands) { commands = targets.size; core.onMotorsSent(now) }
+            core.onBoard(board, now)
+            core.tick(now)
+        }
+        while (targets.size < 2 && now < 40_000) step(before.placement)
+        val detour = targets[1]
+        assertTrue(detour != after.placement && detour.pieceCount == after.placement.pieceCount, detour.toFen())
+        val moved = Placement(detour.cells.replaceRange(57, 61, "R..."))
+        repeat(25) { step(moved) }
+        assertEquals(listOf("e1b1"), sent)
+        assertEquals(2, targets.size, "the motors do not take the move back")
+        val both = after.play(after.move("e1b1"))
+        page(both, "b", now)
+        ticks(now, now + 4_000)
+        assertEquals(both.placement, targets.last(), "then they finish the reply of the opponent")
+    }
+
+    /** Found by the random games: for a new puzzle the board makes space anyway, so a detour is of no use. */
+    @Test fun wholeSetupGetsNoDetour() = Rig(Mode.PUZZLE).run {
+        val before = start(START)
+        val next = Position.fromFen("2b5/prnkR3/6r1/1p3pB1/2PP4/P7/1P3PPP/R5K1 w - - 0 27")!!
+        page(next, "w", 5_000)
+        var commands = 0
+        for (now in 5_100L..40_000L step 100) {
+            if (targets.size > commands) { commands = targets.size; core.onMotorsSent(now) }
+            core.onBoard(before.placement, now)
+            core.tick(now)
+        }
+        assertTrue(targets.size > 1, "the motors try again")
+        assertEquals(setOf(next.placement), targets.toSet())
+    }
+
+    /** With a piece of the side to move, the position on the way could look like a move of the user. */
+    @Test fun detourIsOnlyForThePieceOfTheOpponent() = ready(Table(48)).run {
+        board.ignoreTargets = 2
+        byHand(without(page.placement, 52), Placement(without(page.placement, 52).cells.replaceRange(28, 29, "P")))
+        assertTrue(run(30_000) { status.phase == Phase.IN_SYNC && board.pieces == page.placement }, "$status")
+        assertEquals(3, board.targets)
+        assertTrue(journal.none { "detour" in it })
+        pageHas()
+    }
+
+    /** Seen on the real board: it stops part way now and then, and the second try repairs that. This is no reason to move other pieces. */
+    @Test fun motionThatStopsPartWayIsTriedAgain() = ready(Table(42)).run {
+        board.beside[15] = 1 to 110
+        board.beside[32] = 16 to 96
+        board.stickTargets = 1
+        userPlays(move("e2e4"))
+        assertFalse(run(20_000) { status.phase == Phase.STUCK }, "$status")
+        assertEquals(2, board.targets)
+        assertEquals(page.placement, board.pieces)
+    }
+
+    @Test fun pieceThatHasLeftTheBoardIsNamed() = ready(Table(43)).run {
+        run(5_000)
+        board.beside[15] = 0 to 0
+        run(3_500)
+        assertFalse(run(5_000) { status.hint != null }, "a captured piece in the hand")
+        assertTrue(run(8_000) { status.hint != null })
+        assertEquals("Te toca. Falta una dama blanca. Ponla junto a las casillas.", status.full.es)
+        assertEquals("Your move. A white queen is missing. Put it beside the squares.", status.full.en)
+        run(200)
+        assertEquals("Falta una pieza. Falta una dama blanca. Ponla junto a las casillas.", bridge.screen.notice?.full?.es)
+        assertEquals(setOf(DARK), blinks(3_000), "nobody knows where it is")
+        // The motors do not need this queen, so it does not stop them.
+        board.stickTargets = 1
+        userPlays(move("e2e4"))
+        assertFalse(run(20_000) { status.phase == Phase.STUCK }, "$status")
+        assertEquals(page.placement, board.pieces)
+        board.beside.remove(15)
+        assertTrue(run(6_000) { status.phase == Phase.IN_SYNC && status.hint == null })
+    }
+
+    /** Many people leave the two spare queens in the box. */
+    @Test fun pieceThatWasNeverOnTheBoardIsNotMissed() = Table(44).run {
+        board.beside[15] = 0 to 0
+        board.beside[32] = 0 to 0
+        start()
+        waitFor(Phase.IN_SYNC)
+        assertFalse(run(60_000) { status.hint != null }, "$status")
+    }
+
+    @Test fun hintsCanBeSwitchedOff() = ready(Table(45)).run {
+        bridge.placeHints = false
+        board.beside[32] = 255 to 0
+        assertFalse(run(20_000) { status.hint != null || status.full.en != "Your move" }, "$status")
+        userPlays(move("e2e4"))
+        waitFor(Phase.STUCK, 20_000)
+        assertTrue("stands on the edge" in status.text.en, "the reason of a blocked board always comes: ${status.text.en}")
+    }
+
+    private fun Table.alerts(ms: Long) = mutableListOf<Alert>().also { heard -> run(ms) { alerts.next(bridge.screen)?.let(heard::add); false } }
+
+    @Test fun eachProblemSoundsOnce() = ready(Table(46)).run {
+        assertEquals(emptyList(), alerts(10_000))
+        board.beside[32] = 255 to 0
+        assertEquals(listOf(Alert.HINT), alerts(20_000))
+        userPlays(move("e2e4"))
+        assertEquals(listOf(Alert.HINT, Alert.PROBLEM), alerts(20_000), "the board tries to free itself, then the user must help")
+        bridge.closeNotice()
+        assertEquals(emptyList(), alerts(5_000))
+        bridge.openNotice(world.now)
+        assertEquals(emptyList(), alerts(5_000), "the user opens it")
+        bridge.retry(world.now)
+        assertEquals(listOf(Alert.HINT, Alert.PROBLEM), alerts(20_000), "the motors tried again in vain")
+        board.beside[32] = 254 to 143
+        assertEquals(emptyList(), alerts(20_000))
+        board.beside[32] = 255 to 0
+        assertEquals(listOf(Alert.HINT), alerts(20_000), "a new one")
+    }
+
+    /** The user waits for the first connection and looks at the screen. */
+    @Test fun connectionSoundsOnlyWhenItIsLostInAGame() = Table(47).run {
+        board.reachable = false
+        start()
+        assertEquals(emptyList(), alerts(120_000))
+        assertNotNull(bridge.screen.notice)
+        board.reachable = true
+        assertEquals(emptyList(), alerts(60_000))
+        assertEquals(Phase.IN_SYNC, status.phase)
+        board.drop()
+        assertEquals(emptyList(), alerts(20_000), "a short break")
+        assertEquals(Phase.IN_SYNC, status.phase)
+        board.reachable = false
+        board.drop()
+        assertEquals(listOf(Alert.PROBLEM), alerts(300_000), "once, also while the app searches for a long time")
+        board.reachable = true
+        assertEquals(emptyList(), alerts(60_000))
     }
 
     /** The screen shows this as a colour, so it must be right in every kind of game. */
@@ -125,7 +437,7 @@ class BridgeTest {
     @Test fun spanishKnowsTheGenderOfThePieces() {
         assertEquals("Falta un peón blanco. Ponlo en la franja lateral, junto a las casillas.", PlaceTexts.missing('P').es)
         assertEquals("El alfil negro junto a a1 está en el borde. Apártalo del borde.", PlaceTexts.onTheEdge('b', "a1", "a1").es)
-        assertEquals("La torre blanca junto a a1 está demasiado cerca del rey negro. Sepárala un poco más.", PlaceTexts.tooClose('R', "a1", null, 'k').es)
+        assertEquals("La torre blanca junto a a1 está en el borde. Muévela al sitio libre junto a h3.", PlaceTexts.onTheEdge('R', "a1", "h3").es)
     }
 
     /** The drawing names squares as chess.com does, also when the board stands the other way round. */
@@ -171,7 +483,7 @@ class BridgeTest {
             board.beside.remove(32)
             run(4_000)
         }
-        assertTrue(journal.none { "BAD_PLACE" in it }, journal.takeLast(20).joinToString("\n"))
+        assertTrue(journal.none { "places:" in it }, journal.takeLast(20).joinToString("\n"))
     }
 
     @Test fun turnBoardButtonMovesThePieces() = ready(Table(17)).run {
@@ -241,7 +553,7 @@ class BridgeTest {
     }
 
     @Test fun retryButtonStartsAgain() = ready(Table(4)).run {
-        board.ignoreTargets = 3
+        board.ignoreTargets = 4
         userPlays(move("e2e4"))
         waitFor(Phase.STUCK)
         bridge.retry(world.now)
@@ -835,7 +1147,7 @@ class BridgeTest {
                 override fun askPieces() = Unit
                 override fun sight(sight: Sight) = Unit
                 override fun stopBoard() = Unit
-                override fun lights(squares: Map<Int, Light>) = Unit
+                override fun lights(squares: Map<Int, Light>, repeats: Boolean) = Unit
                 override fun play(move: Move, attempt: Int) { sent += move.toString() }
                 override fun nextPuzzle() = Unit
                 override fun status(status: Status) = Unit
@@ -868,7 +1180,7 @@ class BridgeTest {
         override fun askPieces() = Unit
         override fun sight(sight: Sight) = Unit
         override fun stopBoard() = Unit
-        override fun lights(squares: Map<Int, Light>) = Unit
+        override fun lights(squares: Map<Int, Light>, repeats: Boolean) = Unit
         override fun play(move: Move, attempt: Int) { sent += move.toString() }
         override fun nextPuzzle() { puzzles++ }
         override fun status(status: Status) { this.status = status }
@@ -887,6 +1199,42 @@ class BridgeTest {
     }
 
     private fun Position.move(text: String) = legalMoves().first { it.toString() == text }
+
+    /** Found by the random games: a motion ended before its command had left, and the command then undid the next move of the user. */
+    @Test fun commandThatStillWaitsIsNotFinished() = Rig().run {
+        val before = start("4k3/8/8/8/8/8/4P3/4K3 b - - 0 1")
+        val after = before.play(Move(4, 3))
+        page(after, "w", 5_000)
+        ticks(5_100, 5_500)
+        assertEquals(listOf(after.placement), targets)
+        core.onMotorsSent(5_600)
+        // The king goes back before the motors start. They could still start late for the old target.
+        page(before, "w", 5_700)
+        var now = 5_700L
+        while (targets.size < 2 && now < 30_000) { now += 100; core.onBoard(before.placement, now); core.tick(now) }
+        assertEquals(before.placement, targets.last())
+        core.onBoard(before.placement, now + 60)
+        assertEquals(Phase.MOVING, status?.phase, "the command has not left yet")
+        core.onMotorsSent(now + 100)
+        core.onBoard(before.placement, now + 200)
+        assertEquals(Phase.MOVING, status?.phase, "the motors can start until 1 s later")
+        core.onBoard(before.placement, now + 1_200)
+        assertEquals(Phase.IN_SYNC, status?.phase)
+    }
+
+    /** Found by the random games: the motors left the captured bishop on c8, and this looked like a promotion of the pawn on d7. */
+    @Test fun capturedPieceThatStaysIsNoPromotion() = Rig().run {
+        val before = start("2Br4/3P2k1/2r5/8/8/8/5K2/8 b - - 0 1")
+        val after = before.play(before.move("c6c8"))
+        page(after, "w", 5_000)
+        ticks(5_100, 5_500)
+        assertEquals(1, targets.size)
+        core.onMotorsSent(5_600)
+        val half = Placement.fromFen("2Br4/3P2k1/8/8/8/8/5K2/8")!!
+        for (now in 7_000L..20_000L step 100) { core.onBoard(half, now); core.tick(now) }
+        assertEquals(emptyList(), sent, "nobody has touched a piece")
+        assertEquals(listOf(after.placement, after.placement), targets.take(2), "the motors try again")
+    }
 
     @Test fun retryWithoutConnectionKeepsTheMove() = ready(Table(5)).run {
         board.reachable = false
@@ -1032,7 +1380,7 @@ class BridgeTest {
         board.hand(page.position.play(move("e2e4")).placement)
         assertTrue(run(20_000) { page.userMoves.size == 1 })
         run(4_000)
-        assertTrue(journal.none { "BAD_PLACE" in it || "not on the board" in it }, journal.joinToString("\n"))
+        assertTrue(journal.none { "places:" in it }, journal.joinToString("\n"))
     }
 
     /** A slow tablet can show the start position for a long time while it loads a game. */
@@ -1169,7 +1517,7 @@ class BridgeTest {
 
     @Test fun oldWarningGoesAwayWithTheGame() = ready(Table(36)).run {
         board.beside[32] = 255 to 0
-        waitFor(Phase.BAD_PLACE, 8_000)
+        assertTrue(run(8_000) { status.hint != null })
         bridge.onPageGone(world.now)
         assertEquals(null, bridge.screen.sight.problem)
     }
@@ -1180,12 +1528,16 @@ class BridgeTest {
         var faults = 0
         var puzzles = 0
         var early = 0
+        var detours = 0
+        var movesOnDetour = 0
         var promotions = ""
         var standIns = 0
         for (seed in 1..(System.getenv("GAMES")?.toInt() ?: 40)) Table(
             seed, seed % 2 == 0, streams = seed % 3 != 0, mode = when (seed % 5) { 0, 1 -> Mode.PEOPLE; 2 -> Mode.PUZZLE; else -> Mode.BOT }, reversed = seed % 7 < 3,
         ).run {
             bridge.nextPuzzle = true
+            bridge.unblock = seed % 11 > 2
+            bridge.alertLights = seed % 13 > 2
             start()
             if (!page.usersTurn) page.reply()
             val intended = mutableListOf<Move>()
@@ -1194,8 +1546,9 @@ class BridgeTest {
                     if (status.phase == Phase.STUCK) board.hand(view(bridge.screen.sight.want!!))
                     status.phase == Phase.OVER && page.mode != Mode.PUZZLE || page.usersTurn && status.phase == Phase.IN_SYNC && page.userMoves.size == intended.size
                 }
-                assertTrue(ok, "seed $seed turn $turn: $status\n${journal.takeLast(30).joinToString("\n")}")
+                assertTrue(ok, "seed $seed turn $turn: $status, the user meant ${intended.takeLast(3)}, the page has ${page.userMoves.takeLast(3)}\n${journal.takeLast(30).joinToString("\n")}")
                 assertTrue(shows(page.placement, view(board.pieces)), "seed $seed turn $turn: ${view(board.pieces).toFen()}\n${journal.takeLast(30).joinToString("\n")}")
+                assertTrue(status.hint != null || Light.RED !in bridge.screen.sight.lights.values, "seed $seed turn $turn: red lights stay on")
                 if (page.placement != view(board.pieces)) standIns++
                 if (status.phase == Phase.OVER) break
                 board.startDelay = random.nextLong(0, 700)
@@ -1219,6 +1572,46 @@ class BridgeTest {
                     7 -> {
                         faults++
                         world.after(random.nextLong(0, 4_000)) { board.drop(); bridge.retry(world.now) }
+                    }
+                    8 -> {
+                        faults++
+                        val queen = listOf(15, 32).random(random)
+                        world.after(random.nextLong(0, 4_000)) { board.beside[queen] = listOf(255 to 0, 8 to 0, 0 to 0).random(random) }
+                        world.after(random.nextLong(5_000, 40_000)) { board.beside.remove(queen) }
+                    }
+                    9, 10 -> {
+                        faults++
+                        // Beside the h-file of the board, on each rank in turn. It blocks only when a piece stands there.
+                        board.beside[listOf(15, 32).random(random)] = 24 to 16 + 32 * random.nextInt(8)
+                        val from = page.position
+                        fun duringDetour(end: Long) {
+                            fun later() { if (world.now < end) world.after(100) { duringDetour(end) } }
+                            val goal = board.target?.let(::view)
+                            val want = page.placement
+                            val onDetour = journal.lastOrNull { "detour:" in it || "move board," in it }?.contains("detour:") == true
+                            if (goal == null || !onDetour || status.phase != Phase.MOVING || !page.usersTurn || page.position == from) return later()
+                            // Without a pawn that stands for another piece, and not on a square of the motors.
+                            if ("PRNBQKprnbqk".any { piece -> want.cells.count { it == piece } > SET.count { it == piece } }) return
+                            val next = quickMoves(want).randomOrNull(random) ?: return
+                            val after = played(want, page.position, next)
+                            val moved = want.diff(after)
+                            val motors = goal.diff(want) + board.placed.map { if (reversed) 63 - it else it }
+                            if (moved.any { it in motors }) return later()
+                            val interrupted = board.handDuringMotion(
+                                change = { pieces ->
+                                    val cells = view(pieces).cells.toCharArray()
+                                    moved.forEach { cells[it] = after[it] }
+                                    view(Placement(String(cells)))
+                                },
+                                done = { random.nextInt(3) == 0 }, empty = { random.nextInt(3) == 0 },
+                            )
+                            // The command has not reached the board yet.
+                            if (!interrupted) return later()
+                            intended += next
+                            moves++
+                            movesOnDetour++
+                        }
+                        if (random.nextBoolean()) world.after(500) { duringDetour(world.now + 20_000) }
                     }
                 }
                 val illegal = if (random.nextInt(5) == 0) illegalCapture() else null
@@ -1269,13 +1662,16 @@ class BridgeTest {
                 }
                 userPlays(move, complete = random.nextBoolean())
             }
-            run(60_000)
+            // Long enough for a long break of the connection and a slow motion after the last move.
+            run(150_000)
             assertEquals(intended, page.userMoves, "seed $seed\n${journal.takeLast(40).joinToString("\n")}")
             puzzles += page.puzzles
+            detours += journal.count { "detour:" in it }
             promotions += intended.mapNotNull { it.promotion }.joinToString("")
         }
-        println("whole games: $moves moves, $faults faults, $puzzles puzzles, $early moves during a motion, promotions ${promotions.groupingBy { it }.eachCount()}, $standIns turns with a pawn for another piece")
+        println("whole games: $moves moves, $faults faults, $puzzles puzzles, $early moves during a motion, $detours detours, $movesOnDetour moves during a detour, promotions ${promotions.groupingBy { it }.eachCount()}, $standIns turns with a pawn for another piece")
         assertTrue(early > 50, "the user must be faster than the motors, got $early")
+        assertTrue(movesOnDetour > 5, "the user must play during a detour, got $movesOnDetour")
         assertTrue(puzzles > 20, "the next puzzle must come, got $puzzles")
         assertFalse(moves < 500, "the test must play enough moves, got $moves")
     }

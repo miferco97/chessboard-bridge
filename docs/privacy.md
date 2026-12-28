@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-This page describes version 0.1.4. There is no company and no server behind the app.
+This page describes version 0.1.5. There is no company and no server behind the app.
 
 **The app's own code sends no data over the internet.** It has no account, no analytics, no advertising and no crash reports to the author.
 
@@ -30,7 +30,7 @@ The app has Android backup switched off. When you move to a new phone, some devi
 
 The log holds times, positions and moves, the type of the chess.com pages, and the messages, signal and batteries of the board. The report adds the versions of the app, Android and the WebView, and the model and memory of the device. It holds no password and no e-mail address.
 
-The report leaves the device only when you choose Menu, "Send a problem report", and then an app to share it with. The times and positions can show which game you played. Read the report before you put it in a public place.
+The report leaves the device only when you choose Menu, "Problem report", "Send", and then an app to share it with. "Save" writes it into a folder that you choose. If you choose a cloud folder there, that service gets it. The times and positions can show which game you played. Read the report before you put it in a public place.
 
 Android also keeps recent log lines of all apps in its system log. They become part of an Android bug report if you make one.
 

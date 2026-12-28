@@ -28,6 +28,10 @@ class BoardPage(private val context: Context, private val app: App, private val 
     private val match = view.findViewById<Switch>(R.id.match)
     private val people = view.findViewById<Switch>(R.id.people)
     private val puzzle = view.findViewById<Switch>(R.id.puzzle)
+    private val unblock = view.findViewById<Switch>(R.id.unblock)
+    private val lights = view.findViewById<Switch>(R.id.lights)
+    private val hints = view.findViewById<Switch>(R.id.hints)
+    private val sounds = view.findViewById<Switch>(R.id.sounds)
 
     // The ranges and steps are those of the Chessnut Next app.
     private val moveDelay get() = delay.progress * 50L
@@ -68,6 +72,14 @@ class BoardPage(private val context: Context, private val app: App, private val 
         people.setOnCheckedChangeListener { _, _ -> save() }
         puzzle.isChecked = app.bridge.nextPuzzle
         puzzle.setOnCheckedChangeListener { _, _ -> save() }
+        unblock.isChecked = app.bridge.unblock
+        unblock.setOnCheckedChangeListener { _, _ -> save() }
+        lights.isChecked = app.bridge.alertLights
+        lights.setOnCheckedChangeListener { _, _ -> save() }
+        hints.isChecked = app.bridge.placeHints
+        hints.setOnCheckedChangeListener { _, _ -> save() }
+        sounds.isChecked = app.alertSounds
+        sounds.setOnCheckedChangeListener { _, _ -> save() }
         view.findViewById<Button>(R.id.defaults).setOnClickListener { useDefaults() }
         view.findViewById<Button>(R.id.turn).setOnClickListener { app.turnBoard() }
         view.findViewById<RadioGroup>(R.id.language).run {
@@ -110,6 +122,10 @@ class BoardPage(private val context: Context, private val app: App, private val 
         match.isChecked = false
         people.isChecked = true
         puzzle.isChecked = false
+        unblock.isChecked = true
+        lights.isChecked = true
+        hints.isChecked = true
+        sounds.isChecked = true
         save()
     }
 
@@ -119,6 +135,10 @@ class BoardPage(private val context: Context, private val app: App, private val 
         if (match.isChecked != app.bridge.matchScreen) app.saveMatchScreen(match.isChecked)
         if (people.isChecked != app.bridge.playPeople) app.savePlayPeople(people.isChecked)
         if (puzzle.isChecked != app.bridge.nextPuzzle) app.saveNextPuzzle(puzzle.isChecked)
+        if (unblock.isChecked != app.bridge.unblock) app.saveUnblock(unblock.isChecked)
+        if (lights.isChecked != app.bridge.alertLights) app.saveAlertLights(lights.isChecked)
+        if (hints.isChecked != app.bridge.placeHints) app.savePlaceHints(hints.isChecked)
+        if (sounds.isChecked != app.alertSounds) app.alertSounds = sounds.isChecked
     }
 
     fun show(screen: Screen) {

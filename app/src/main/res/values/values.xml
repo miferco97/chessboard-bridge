@@ -12,6 +12,7 @@
     <color name="good">#23804A</color>
     <color name="busy">#2F62C9</color>
     <color name="bad">#C23434</color>
+    <color name="hint">#8F5A0A</color>
     <!-- The same lights, bright enough for small icons on the chrome. -->
     <color name="good_icon">#6CCB92</color>
     <color name="busy_icon">#8FB6FF</color>

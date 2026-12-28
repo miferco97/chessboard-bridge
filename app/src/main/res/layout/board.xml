@@ -58,6 +58,18 @@
                 <TextView style="@style/PageText" android:text="@string/match_screen_hint" />
                 <Button android:id="@+id/turn" style="@style/Action" android:layout_width="match_parent" android:layout_marginTop="6dp" android:text="@string/turn" />
 
+                <Switch android:id="@+id/unblock" style="@style/Setting" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/unblock" />
+                <TextView style="@style/PageText" android:text="@string/unblock_hint" />
+
+                <Switch android:id="@+id/lights" style="@style/Setting" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/alert_lights" />
+                <TextView style="@style/PageText" android:text="@string/alert_lights_hint" />
+
+                <Switch android:id="@+id/hints" style="@style/Setting" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/place_hints" />
+                <TextView style="@style/PageText" android:text="@string/place_hints_hint" />
+
+                <Switch android:id="@+id/sounds" style="@style/Setting" android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/alert_sounds" />
+                <TextView style="@style/PageText" android:text="@string/alert_sounds_hint" />
+
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
                     <TextView style="@style/Setting" android:layout_width="0dp" android:layout_weight="1" android:text="@string/move_delay" />
                     <TextView android:id="@+id/delayValue" style="@style/Setting" android:layout_width="wrap_content" />
